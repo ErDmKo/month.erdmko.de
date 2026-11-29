@@ -20,6 +20,7 @@ message ClientFrame {
     ClientVoiceOffer      voice_offer      = 10;
     ClientVoiceIce        voice_ice        = 11;
     ClientPing            ping             = 12;
+    ClientLeaveRoom       leave_room       = 13;
   }
 }
 
@@ -39,6 +40,7 @@ message ServerFrame {
     ServerVoiceAnswer   voice_answer   = 12;
     ServerVoiceIce      voice_ice      = 13;
     ServerVoiceError    voice_error    = 14;
+    ServerLeftRoom      left_room      = 15;
   }
 }
 
@@ -46,17 +48,24 @@ message ServerFrame {
 
 message ClientJoin {
   string request_id = 1;
-  string nickname   = 2;
+  string room_slug  = 2;
+}
+
+message ClientLeaveRoom {
+  string request_id = 1;
+  int64  room_id    = 2;
 }
 
 message ClientMessage {
   string request_id = 1;
   string body       = 2;
+  int64  room_id    = 3;
 }
 
 message ClientDelete {
   string request_id = 1;
   int64  message_id = 2;
+  int64  room_id    = 3;
 }
 
 message ClientUploadStart {
@@ -65,6 +74,7 @@ message ClientUploadStart {
   string filename   = 3;
   uint32 size       = 4;
   string mime_type  = 5;
+  int64  room_id    = 6;
 }
 
 message ClientUploadEnd {
@@ -73,8 +83,9 @@ message ClientUploadEnd {
 }
 
 message ClientDownloadRequest {
-  string request_id   = 1;
+  string request_id    = 1;
   int64  attachment_id = 2;
+  int64  room_id       = 3;
 }
 
 // Client → Server: chunk of file being uploaded
@@ -90,6 +101,13 @@ message ServerJoined {
   string request_id  = 1;
   string sender_id   = 2;
   string sender_name = 3;
+  string room_slug   = 4;
+  int64  room_id     = 5;
+}
+
+message ServerLeftRoom {
+  string request_id = 1;
+  int64  room_id    = 2;
 }
 
 message AttachmentItem {
@@ -101,7 +119,7 @@ message AttachmentItem {
 
 message ChatItem {
   int64  id          = 1;
-  string room_id     = 2;
+  int64  room_id     = 2;
   string sender_id   = 3;
   string sender_name = 4;
   string body        = 5;
@@ -110,7 +128,8 @@ message ChatItem {
 }
 
 message ServerHistory {
-  repeated ChatItem items = 1;
+  repeated ChatItem items   = 1;
+  int64             room_id = 2;
 }
 
 message ServerMessage {
@@ -120,6 +139,7 @@ message ServerMessage {
 
 message ServerDeleted {
   int64 message_id = 1;
+  int64 room_id    = 2;
 }
 
 message ServerError {
@@ -134,12 +154,13 @@ message ServerUploadReady {
 }
 
 message ServerUploadDone {
-  string request_id   = 1;
+  string request_id    = 1;
   int64  attachment_id = 2;
-  string filename     = 3;
-  int64  size         = 4;
-  string mime_type    = 5;
-  int64  message_id   = 6;
+  string filename      = 3;
+  int64  size          = 4;
+  string mime_type     = 5;
+  int64  message_id    = 6;
+  int64  room_id       = 7;
 }
 
 message ServerDownloadStart {
@@ -167,10 +188,12 @@ message DownloadChunk {
 
 message ClientVoiceJoin {
   string request_id = 1;
+  int64  room_id    = 2;
 }
 
 message ClientVoiceLeave {
   string request_id = 1;
+  int64  room_id    = 2;
 }
 
 message ClientVoiceOffer {
@@ -198,6 +221,7 @@ message VoiceParticipant {
 
 message ServerVoiceState {
   repeated VoiceParticipant participants = 1;
+  int64                     room_id      = 2;
 }
 
 message ServerVoiceAnswer {
@@ -214,6 +238,7 @@ message ServerVoiceIce {
 message ServerVoiceError {
   string request_id = 1;
   string code       = 2;
+  int64  room_id    = 3;
 }
 
 // ── Auth & payment (HTTP binary protobuf) ────────────────────────────────────

@@ -54,20 +54,23 @@ pub fn init() {
 
 // ── Voice participant metadata registry ──────────────────────────────────────
 
-static VOICE_REGISTRY: LazyLock<Mutex<HashMap<String, HashMap<String, String>>>> =
+static VOICE_REGISTRY: LazyLock<Mutex<HashMap<i64, HashMap<String, String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn register_voice_participant(
-    room_id: &str,
+    room_id: i64,
     peer_id: &str,
     sender_name: &str,
 ) -> Result<(), &'static str> {
     let mut registry = VOICE_REGISTRY.lock().unwrap();
+    if registry.values().any(|room| room.contains_key(peer_id)) {
+        return Err("VOICE_ALREADY_JOINED");
+    }
     let total: usize = registry.values().map(HashMap::len).sum();
     if total >= service::MAX_TOTAL_VOICE_PARTICIPANTS {
         return Err("VOICE_SERVER_FULL");
     }
-    let room = registry.entry(room_id.to_string()).or_default();
+    let room = registry.entry(room_id).or_default();
     if room.len() >= service::MAX_VOICE_PARTICIPANTS_PER_ROOM {
         return Err("VOICE_ROOM_FULL");
     }
@@ -75,19 +78,31 @@ pub fn register_voice_participant(
     Ok(())
 }
 
-pub fn unregister_voice_participant(room_id: &str, peer_id: &str) {
+#[allow(dead_code)]
+pub fn is_user_in_voice(peer_id: &str) -> bool {
+    let registry = VOICE_REGISTRY.lock().unwrap();
+    registry.values().any(|room| room.contains_key(peer_id))
+}
+
+#[allow(dead_code)]
+pub fn active_voice_room_ids() -> Vec<i64> {
+    let registry = VOICE_REGISTRY.lock().unwrap();
+    registry.keys().copied().collect()
+}
+
+pub fn unregister_voice_participant(room_id: i64, peer_id: &str) {
     let mut registry = VOICE_REGISTRY.lock().unwrap();
-    if let Some(room) = registry.get_mut(room_id) {
+    if let Some(room) = registry.get_mut(&room_id) {
         room.remove(peer_id);
         if room.is_empty() {
-            registry.remove(room_id);
+            registry.remove(&room_id);
         }
     }
 }
 
-pub fn get_voice_participants_in_room(room_id: &str) -> Vec<(String, String)> {
+pub fn get_voice_participants_in_room(room_id: i64) -> Vec<(String, String)> {
     let registry = VOICE_REGISTRY.lock().unwrap();
-    let Some(room) = registry.get(room_id) else {
+    let Some(room) = registry.get(&room_id) else {
         return Vec::new();
     };
     room.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
@@ -97,31 +112,40 @@ pub fn get_voice_participants_in_room(room_id: &str) -> Vec<(String, String)> {
 
 /// One `RoomPipeline` per active voice room. Created on first participant
 /// join, dropped when the last participant leaves (see `leave_room`).
-static VOICE_GST: LazyLock<Mutex<HashMap<String, RoomPipeline>>> =
+static VOICE_GST: LazyLock<Mutex<HashMap<i64, RoomPipeline>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Join `peer_id` to `room_id`'s voice pipeline, creating the room's
 /// `RoomPipeline` if this is the first participant. Returns the new
 /// participant's GStreamer handle (cheap to clone, used by the caller's
 /// inbound/outbound RTP loops).
-pub fn join_room(room_id: &str, peer_id: &str) -> ParticipantPipeline {
+pub fn join_room(
+    room_id: i64,
+    peer_id: &str,
+) -> Result<ParticipantPipeline, gstreamer::glib::BoolError> {
     let mut rooms = VOICE_GST.lock().unwrap();
-    let room = rooms
-        .entry(room_id.to_string())
-        .or_insert_with(RoomPipeline::new);
-    room.add_participant(peer_id)
+    let room = rooms.entry(room_id).or_insert_with(RoomPipeline::new);
+    match room.add_participant(peer_id) {
+        Ok(participant) => Ok(participant),
+        Err(err) => {
+            if room.is_empty() {
+                rooms.remove(&room_id);
+            }
+            Err(err)
+        }
+    }
 }
 
 /// Remove `peer_id` from `room_id`'s voice pipeline. Drops the room's
 /// `RoomPipeline` entirely if it was the last participant.
-pub fn leave_room(room_id: &str, peer_id: &str) {
+pub fn leave_room(room_id: i64, peer_id: &str) {
     let mut rooms = VOICE_GST.lock().unwrap();
-    let Some(room) = rooms.get_mut(room_id) else {
+    let Some(room) = rooms.get_mut(&room_id) else {
         return;
     };
     room.remove_participant(peer_id);
     if room.is_empty() {
-        rooms.remove(room_id);
+        rooms.remove(&room_id);
     }
 }
 
@@ -129,11 +153,11 @@ pub fn leave_room(room_id: &str, peer_id: &str) {
 /// registry lock any longer than the lookup+clone itself. Callers must not
 /// call GStreamer methods on the handle while still holding `VOICE_GST`'s
 /// lock — see the comment on `RoomPipeline::get_participant`.
-pub fn get_participant(room_id: &str, peer_id: &str) -> Option<ParticipantPipeline> {
+pub fn get_participant(room_id: i64, peer_id: &str) -> Option<ParticipantPipeline> {
     VOICE_GST
         .lock()
         .unwrap()
-        .get(room_id)?
+        .get(&room_id)?
         .get_participant(peer_id)
 }
 
@@ -238,8 +262,8 @@ mod tests {
     #[test]
     fn join_room_creates_pipeline_and_get_participant_finds_it() {
         init();
-        let room_id = "test-room-join-room-creates-pipeline";
-        join_room(room_id, "A");
+        let room_id = 900_001;
+        join_room(room_id, "A").unwrap();
         assert!(get_participant(room_id, "A").is_some());
         assert!(get_participant(room_id, "does-not-exist").is_none());
         leave_room(room_id, "A"); // cleanup so this room doesn't linger for other test runs
@@ -248,9 +272,9 @@ mod tests {
     #[test]
     fn leave_room_removes_participant_and_drops_empty_room() {
         init();
-        let room_id = "test-room-leave-room-removes-participant";
-        join_room(room_id, "A");
-        join_room(room_id, "B");
+        let room_id = 900_002;
+        join_room(room_id, "A").unwrap();
+        join_room(room_id, "B").unwrap();
 
         leave_room(room_id, "A");
         assert!(get_participant(room_id, "A").is_none());
@@ -260,18 +284,16 @@ mod tests {
         );
 
         leave_room(room_id, "B");
-        // Room is now empty and should have been dropped from the registry;
-        // any lookup on it (even for a peer that never existed) is a no-op.
         assert!(get_participant(room_id, "B").is_none());
-        assert!(!VOICE_GST.lock().unwrap().contains_key(room_id));
+        assert!(!VOICE_GST.lock().unwrap().contains_key(&room_id));
     }
 
     #[test]
     fn leave_room_on_unknown_room_or_peer_does_not_panic() {
         init();
-        leave_room("test-room-that-was-never-joined", "A");
-        let room_id = "test-room-leave-unknown-peer";
-        join_room(room_id, "A");
+        leave_room(900_003, "A");
+        let room_id = 900_004;
+        join_room(room_id, "A").unwrap();
         leave_room(room_id, "does-not-exist");
         assert!(get_participant(room_id, "A").is_some());
         leave_room(room_id, "A");

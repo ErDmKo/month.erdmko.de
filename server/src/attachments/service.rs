@@ -16,6 +16,7 @@ use actix_web::web;
 #[derive(Debug)]
 pub struct PendingUpload {
     pub upload_id: u32,
+    pub room_id: i64,
     pub message_id: i64,
     pub filename: String,
     pub size: usize,
@@ -28,6 +29,7 @@ pub struct PendingUpload {
 impl PendingUpload {
     pub fn new(
         upload_id: u32,
+        room_id: i64,
         message_id: i64,
         filename: String,
         size: usize,
@@ -35,6 +37,7 @@ impl PendingUpload {
     ) -> Self {
         Self {
             upload_id,
+            room_id,
             message_id,
             filename,
             size,
@@ -75,12 +78,26 @@ impl UploadSessionState {
         self.pending.keys().copied().collect()
     }
 
+    pub fn cancel_room_uploads(&mut self, room_id: i64) -> Vec<u32> {
+        let cancelled: Vec<u32> = self
+            .pending
+            .iter()
+            .filter(|(_, u)| u.room_id == room_id)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &cancelled {
+            self.pending.remove(id);
+        }
+        cancelled
+    }
+
     fn purge_expired(&mut self) {
         self.pending.retain(|_, v| !v.is_expired());
     }
 
     pub fn start_upload(
         &mut self,
+        room_id: i64,
         message_id: i64,
         filename: String,
         size: usize,
@@ -94,7 +111,7 @@ impl UploadSessionState {
         self.next_id = self.next_id.wrapping_add(1).max(1);
         self.pending.insert(
             id,
-            PendingUpload::new(id, message_id, filename, size, mime_type),
+            PendingUpload::new(id, room_id, message_id, filename, size, mime_type),
         );
         Ok(id)
     }
@@ -152,11 +169,13 @@ pub fn upload_ready_payload(request_id: Option<&str>, upload_id: u32) -> Vec<u8>
 
 pub fn upload_done_payload(
     request_id: Option<&str>,
+    room_id: i64,
     _upload_id: u32,
     meta: &AttachmentMeta,
 ) -> Vec<u8> {
     crate::chat::service::upload_done_payload(
         request_id,
+        room_id,
         meta.id,
         &meta.filename,
         meta.size,
@@ -223,15 +242,14 @@ pub async fn persist_upload(
 pub async fn load_attachment_for_download(
     app_ctx: &web::Data<AppCtx>,
     attachment_id: i64,
-    room_slug: &str,
+    room_id: i64,
 ) -> rusqlite::Result<Option<(AttachmentMeta, Vec<u8>)>> {
     let pool = app_ctx.pool.clone();
-    let room_slug = room_slug.to_string();
     web::block(move || {
         let conn = pool
             .get()
             .map_err(|e| rusqlite::Error::InvalidParameterName(format!("pool error: {e:?}")))?;
-        get_attachment_data(&conn, attachment_id, &room_slug)
+        get_attachment_data(&conn, attachment_id, room_id)
     })
     .await
     .map_err(|e| rusqlite::Error::InvalidParameterName(format!("block error: {e:?}")))?
@@ -250,11 +268,12 @@ mod tests {
     fn upload_session_happy_path() {
         let mut state = UploadSessionState::new();
         let id = state
-            .start_upload(1, "f.txt".into(), 10, "text/plain".into())
+            .start_upload(1, 1, "f.txt".into(), 10, "text/plain".into())
             .unwrap();
         state.add_chunk(id, 0, vec![1u8; 5]).unwrap();
         state.add_chunk(id, 1, vec![2u8; 5]).unwrap();
         let pending = state.finish_upload(id).unwrap();
+        assert_eq!(pending.room_id, 1);
         let data: Vec<u8> = pending.chunks.into_iter().flatten().collect();
         assert_eq!(data, [vec![1u8; 5], vec![2u8; 5]].concat());
     }
@@ -263,7 +282,7 @@ mod tests {
     fn upload_session_out_of_order() {
         let mut state = UploadSessionState::new();
         let id = state
-            .start_upload(1, "f.txt".into(), 10, "text/plain".into())
+            .start_upload(1, 1, "f.txt".into(), 10, "text/plain".into())
             .unwrap();
         let err = state.add_chunk(id, 1, vec![0u8; 5]).unwrap_err();
         assert_eq!(err, "UPLOAD_CHUNK_OUT_OF_ORDER");
@@ -281,11 +300,11 @@ mod tests {
         let mut state = UploadSessionState::new();
         for _ in 0..MAX_PENDING_UPLOADS_PER_SESSION {
             state
-                .start_upload(1, "f.txt".into(), 5, "text/plain".into())
+                .start_upload(1, 1, "f.txt".into(), 5, "text/plain".into())
                 .unwrap();
         }
         let err = state
-            .start_upload(1, "f.txt".into(), 5, "text/plain".into())
+            .start_upload(1, 1, "f.txt".into(), 5, "text/plain".into())
             .unwrap_err();
         assert_eq!(err, "UPLOAD_LIMIT_EXCEEDED");
     }
@@ -294,7 +313,7 @@ mod tests {
     fn upload_session_incomplete() {
         let mut state = UploadSessionState::new();
         let id = state
-            .start_upload(1, "f.txt".into(), 10, "text/plain".into())
+            .start_upload(1, 1, "f.txt".into(), 10, "text/plain".into())
             .unwrap();
         state.add_chunk(id, 0, vec![1u8; 5]).unwrap();
         // only 5 bytes sent, declared 10
@@ -306,12 +325,26 @@ mod tests {
     fn upload_session_too_large() {
         let mut state = UploadSessionState::new();
         let id = state
-            .start_upload(1, "f.txt".into(), 5, "text/plain".into())
+            .start_upload(1, 1, "f.txt".into(), 5, "text/plain".into())
             .unwrap();
         state.add_chunk(id, 0, vec![1u8; 5]).unwrap();
         // attempt to add more than declared
         let err = state.add_chunk(id, 1, vec![1u8]).unwrap_err();
         assert_eq!(err, "UPLOAD_TOO_LARGE");
+    }
+
+    #[test]
+    fn cancel_room_uploads_removes_only_target_room() {
+        let mut state = UploadSessionState::new();
+        let id_a = state
+            .start_upload(10, 1, "a.txt".into(), 5, "text/plain".into())
+            .unwrap();
+        let id_b = state
+            .start_upload(20, 2, "b.txt".into(), 5, "text/plain".into())
+            .unwrap();
+        let cancelled = state.cancel_room_uploads(10);
+        assert_eq!(cancelled, vec![id_a]);
+        assert_eq!(state.pending_upload_ids(), vec![id_b]);
     }
 
     #[test]

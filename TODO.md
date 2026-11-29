@@ -176,3 +176,9 @@ const view = div([], [
   - Export uncurried container (`div`, `span`, `button`, `ul`, `li`, `form`, `label`, `p`, `strong`, `textarea`, `audio`, `canvas`, `h1`–`h6`, etc.) and void (`input`, `img`, `br`, `hr`, etc.) element factories.
 - [x] **Step 5 (Control Flow Primitives)**:
   - Add anchor-based `domShow` / `domIf` and keyed `domList` with automatic scope cleanup (`off` / `removeEventListener`).
+
+---
+
+## 5. Follow-up Refactors
+
+- [ ] **Split `ChatUiState` (`assets/js/chat/chat-ui/state.ts`)**: `ChatUiState` has grown to 19 tuple slots combining unrelated domains (wallet/auth, socket connection, room identity, message composer/uploads, and voice call state). Split it into smaller focused domain tuples (e.g. `AuthState`, `RoomState`, `VoiceState`) so features like onboarding, multi-room switching, and calls only depend on the slice they actually use.

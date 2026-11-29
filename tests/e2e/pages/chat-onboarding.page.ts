@@ -84,9 +84,9 @@ export class ChatOnboardingPage extends BasePage {
     }
 
     async attemptAnonymousWebSocket(
-        roomId: string
+        _roomId?: string
     ): Promise<{ opened: boolean; messages: number }> {
-        return this.page.evaluate(async (targetRoom) => {
+        return this.page.evaluate(async () => {
             return await new Promise<{ opened: boolean; messages: number }>(
                 (resolve) => {
                     let opened = false;
@@ -94,7 +94,7 @@ export class ChatOnboardingPage extends BasePage {
                     const proto =
                         location.protocol === 'https:' ? 'wss:' : 'ws:';
                     const ws = new WebSocket(
-                        `${proto}//${location.host}/ws/chat/${targetRoom}`
+                        `${proto}//${location.host}/ws/chat`
                     );
                     ws.onopen = () => {
                         opened = true;
@@ -106,7 +106,7 @@ export class ChatOnboardingPage extends BasePage {
                     ws.onclose = () => resolve({ opened, messages });
                 }
             );
-        }, roomId);
+        });
     }
 
     /**

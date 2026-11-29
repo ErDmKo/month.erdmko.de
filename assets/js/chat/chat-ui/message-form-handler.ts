@@ -4,7 +4,7 @@ import { CLIENT_FRAME_MESSAGE } from '@month/gen/chat';
 import type { ClientFramePayload } from '@month/gen/chat';
 import { CHAT_UI_ERROR, CHAT_UI_FILE_SELECTED } from './events';
 import type { ChatUiObs } from './events';
-import { CHAT_UI_STATE_MESSAGE } from './state';
+import { CHAT_UI_STATE_MESSAGE, CHAT_UI_STATE_ROOM_ID } from './state';
 import type { ChatUiState } from './state';
 
 export const MAX_MESSAGE_LEN = 200;
@@ -43,9 +43,13 @@ export const handleMessageSubmit = (
         );
         return;
     }
+    const roomId = state[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET]();
     outgoing(
         bindArg(
-            [CLIENT_FRAME_MESSAGE, [`msg-${ctx.Date.now()}`, body]] as const,
+            [
+                CLIENT_FRAME_MESSAGE,
+                [`msg-${ctx.Date.now()}`, body, roomId],
+            ] as const,
             trigger
         )
     );

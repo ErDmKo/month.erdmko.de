@@ -19,6 +19,8 @@ export const CHAT_UI_STATE_HAS_ACTIVE_ACCESS = 13 as const;
 export const CHAT_UI_STATE_ACCESS_UNTIL = 14 as const;
 export const CHAT_UI_STATE_AUTH_IN_FLIGHT = 15 as const;
 export const CHAT_UI_STATE_PENDING_TX_HASH = 16 as const;
+export const CHAT_UI_STATE_ROOM_SLUG = 17 as const;
+export const CHAT_UI_STATE_ROOM_ID = 18 as const;
 
 export type ChatUiState = TupleOf<{
     [CHAT_UI_STATE_IS_JOINED]: Signal<boolean>;
@@ -38,6 +40,8 @@ export type ChatUiState = TupleOf<{
     [CHAT_UI_STATE_ACCESS_UNTIL]: Signal<number>;
     [CHAT_UI_STATE_AUTH_IN_FLIGHT]: Signal<boolean>;
     [CHAT_UI_STATE_PENDING_TX_HASH]: Signal<string>;
+    [CHAT_UI_STATE_ROOM_SLUG]: Signal<string>;
+    [CHAT_UI_STATE_ROOM_ID]: Signal<number>;
 }>;
 
 export const createChatUiState = (
@@ -45,7 +49,9 @@ export const createChatUiState = (
     walletAddress: string = '',
     hasActiveAccess: boolean = false,
     accessUntil: number = 0,
-    pendingTxHash: string = ''
+    pendingTxHash: string = '',
+    roomSlug: string = 'general',
+    roomId: number = 0
 ): ChatUiState => [
     createStore(false),
     createStore(false),
@@ -64,4 +70,6 @@ export const createChatUiState = (
     createStore(accessUntil),
     createStore(false),
     createStore(pendingTxHash),
+    createStore(roomSlug),
+    createStore(roomId),
 ];

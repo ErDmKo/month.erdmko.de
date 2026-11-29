@@ -23,23 +23,31 @@ impl ChatWs {
     pub(crate) fn on_voice_join(
         &mut self,
         request_id: Option<String>,
+        room_id: i64,
         ctx: &mut ws::WebsocketContext<Self>,
     ) {
         let request_id_ref = request_id.as_deref();
 
-        let (sender_id, sender_name) =
-            match (self.session.sender_name(), Some(self.sender_id.clone())) {
-                (Some(name), Some(id)) => (id, name),
-                _ => {
-                    ctx.binary(voice_service::voice_error_payload(
-                        request_id_ref,
-                        "VOICE_NO_NICKNAME",
-                    ));
-                    return;
-                }
-            };
+        if room_id <= 0 || !self.joined_rooms.contains(&room_id) {
+            ctx.binary(voice_service::voice_error_payload(
+                request_id_ref,
+                "NOT_IN_ROOM",
+                Some(room_id),
+            ));
+            return;
+        }
 
-        if !self.verify_active_token(request_id_ref, ctx) {
+        let Some(sender_name) = self.session.sender_name() else {
+            ctx.binary(voice_service::voice_error_payload(
+                request_id_ref,
+                "VOICE_NO_NICKNAME",
+                Some(room_id),
+            ));
+            return;
+        };
+        let sender_id = self.sender_id.clone();
+
+        if !self.verify_active_token(Some(room_id), request_id_ref, ctx) {
             return;
         }
 
@@ -47,19 +55,24 @@ impl ChatWs {
             ctx.binary(voice_service::voice_error_payload(
                 request_id_ref,
                 "VOICE_ALREADY_JOINED",
+                Some(room_id),
             ));
             return;
         }
 
-        let room_id = self.room_id.clone();
         if let Err(code) =
-            crate::voice::register_voice_participant(&room_id, &sender_id, &sender_name)
+            crate::voice::register_voice_participant(room_id, &sender_id, &sender_name)
         {
-            ctx.binary(voice_service::voice_error_payload(request_id_ref, code));
+            ctx.binary(voice_service::voice_error_payload(
+                request_id_ref,
+                code,
+                Some(room_id),
+            ));
             return;
         }
 
         self.session.voice = Some(VoiceSessionState {
+            room_id,
             sender_id: sender_id.clone(),
             sender_name: sender_name.clone(),
             peer: None,
@@ -70,46 +83,45 @@ impl ChatWs {
             room_id, sender_id, sender_name
         );
 
-        let participants = crate::voice::get_voice_participants_in_room(&room_id);
-        let payload = voice_service::voice_state_payload(participants);
-        ChatWs::broadcast_to_room(&room_id, payload);
+        let participants = crate::voice::get_voice_participants_in_room(room_id);
+        let payload = voice_service::voice_state_payload(room_id, participants);
+        ChatWs::broadcast_to_room(room_id, payload);
     }
 
     pub(crate) fn on_voice_leave(
         &mut self,
         _request_id: Option<String>,
+        room_id: i64,
         _ctx: &mut ws::WebsocketContext<Self>,
     ) {
-        if self.session.voice.is_none() {
+        let matches_active = match self.session.voice.as_ref() {
+            Some(v) => room_id <= 0 || v.room_id == room_id,
+            None => false,
+        };
+        if !matches_active {
             return;
         }
         self.do_voice_leave();
     }
 
-    /// Called both from on_voice_leave and from stopped() on disconnect.
+    /// Called from on_voice_leave, on_leave_room, and stopped() on disconnect.
     pub(crate) fn do_voice_leave(&mut self) {
         let Some(voice) = self.session.voice.take() else {
             return;
         };
-        let room_id = self.room_id.clone();
+        let room_id = voice.room_id;
         let peer_id = self.sender_id.clone();
-        crate::voice::unregister_voice_participant(&room_id, &peer_id);
+        crate::voice::unregister_voice_participant(room_id, &peer_id);
         info!(
             "event=voice_leave room_id={} sender_id={}",
             room_id, self.sender_id
         );
         if let Some(peer) = voice.peer {
             let peer_connection = peer.peer_connection.clone();
-            // Dropping `peer` aborts its inbound/outbound RTP loops (see
-            // `PeerHandle`'s `Drop` impl) before we remove it from the
-            // room's GStreamer state, so neither loop can race
-            // `remove_participant` and grab a handle to a participant
-            // that's mid-teardown.
             drop(peer);
-            let room_id_for_leave = room_id.clone();
             let peer_id_for_leave = peer_id.clone();
             task::spawn_blocking(move || {
-                crate::voice::leave_room(&room_id_for_leave, &peer_id_for_leave);
+                crate::voice::leave_room(room_id, &peer_id_for_leave);
             });
             actix::spawn(async move {
                 if let Err(e) = peer_connection.close().await {
@@ -120,9 +132,9 @@ impl ChatWs {
                 }
             });
         }
-        let participants = crate::voice::get_voice_participants_in_room(&room_id);
-        let payload = voice_service::voice_state_payload(participants);
-        ChatWs::broadcast_to_room(&room_id, payload);
+        let participants = crate::voice::get_voice_participants_in_room(room_id);
+        let payload = voice_service::voice_state_payload(room_id, participants);
+        ChatWs::broadcast_to_room(room_id, payload);
     }
 
     pub(crate) fn on_voice_offer(
@@ -131,34 +143,38 @@ impl ChatWs {
         sdp: String,
         ctx: &mut ws::WebsocketContext<Self>,
     ) {
-        if self.session.voice.is_none() {
+        let Some(room_id) = self.session.voice.as_ref().map(|v| v.room_id) else {
             ctx.binary(voice_service::voice_error_payload(
                 request_id.as_deref(),
                 "VOICE_NOT_JOINED",
+                None,
             ));
             return;
-        }
-        if !self.verify_active_token(request_id.as_deref(), ctx) {
+        };
+        if !self.verify_active_token(Some(room_id), request_id.as_deref(), ctx) {
             self.do_voice_leave();
             return;
         }
         let peer_id = self.sender_id.clone();
-        let room_id = self.room_id.clone();
         let addr = ctx.address();
 
         actix::spawn(async move {
-            let result = negotiate_offer(&peer_id, &room_id, sdp, addr.clone()).await;
+            let result = negotiate_offer(&peer_id, room_id, sdp, addr.clone()).await;
             match result {
                 Ok((peer, answer_sdp)) => {
                     addr.do_send(VoiceOfferReady {
                         request_id,
+                        room_id,
                         peer,
                         answer_sdp,
                     });
                 }
                 Err(e) => {
                     warn!("event=voice_offer_error peer_id={} error={}", peer_id, e);
-                    addr.do_send(VoiceOfferFailed { request_id });
+                    addr.do_send(VoiceOfferFailed {
+                        request_id,
+                        room_id,
+                    });
                 }
             }
         });
@@ -172,14 +188,15 @@ impl ChatWs {
         sdp_mline_idx: u32,
         ctx: &mut ws::WebsocketContext<Self>,
     ) {
-        let Some(_) = self.session.voice.as_ref() else {
+        let Some(room_id) = self.session.voice.as_ref().map(|v| v.room_id) else {
             ctx.binary(voice_service::voice_error_payload(
                 request_id.as_deref(),
                 "VOICE_NOT_JOINED",
+                None,
             ));
             return;
         };
-        if !self.verify_active_token(request_id.as_deref(), ctx) {
+        if !self.verify_active_token(Some(room_id), request_id.as_deref(), ctx) {
             self.do_voice_leave();
             return;
         }
@@ -214,7 +231,7 @@ impl ChatWs {
 /// `PeerHandle` and the SDP answer to send back to the client.
 async fn negotiate_offer(
     peer_id: &str,
-    room_id: &str,
+    room_id: i64,
     offer_sdp: String,
     addr: actix::Addr<ChatWs>,
 ) -> Result<(PeerHandle, String), webrtc::Error> {
@@ -285,10 +302,8 @@ async fn negotiate_offer(
         Arc::new(std::sync::Mutex::new(None));
     let inbound_handle_cell_for_track = inbound_handle_cell.clone();
     let peer_id_for_track = peer_id.to_string();
-    let room_id_for_track = room_id.to_string();
     peer_connection.on_track(Box::new(move |track, _receiver, _transceiver| {
         let peer_id = peer_id_for_track.clone();
-        let room_id = room_id_for_track.clone();
         let inbound_handle_cell = inbound_handle_cell_for_track.clone();
         Box::pin(async move {
             info!(
@@ -299,10 +314,6 @@ async fn negotiate_offer(
                 track.codec().capability.mime_type,
                 track.ssrc(),
             );
-            // `on_track` is invoked by webrtc-rs's own executor, not necessarily on
-            // this actix worker's LocalSet, so `actix::spawn` (== spawn_local) would
-            // panic with "called from outside of a task::LocalSet" here — use plain
-            // tokio::spawn, which needs no LocalSet (everything captured is Send).
             let handle = tokio::spawn(async move {
                 loop {
                     match track.read_rtp().await {
@@ -310,16 +321,12 @@ async fn negotiate_offer(
                             let Ok(bytes) = packet.marshal() else {
                                 continue;
                             };
-                            // Look up (and immediately drop the room lock behind)
-                            // a cloned participant handle rather than calling
-                            // push_rtp while holding `VOICE_GST`'s lock — see
-                            // `RoomPipeline::get_participant`'s doc comment.
-                            match crate::voice::get_participant(&room_id, &peer_id) {
+                            match crate::voice::get_participant(room_id, &peer_id) {
                                 Some(participant) => participant.push_rtp(&bytes),
-                                None => break, // room/participant gone — normal on teardown races
+                                None => break,
                             }
                         }
-                        Err(_) => break, // track closed — normal on disconnect
+                        Err(_) => break,
                     }
                 }
             });
@@ -373,7 +380,8 @@ async fn negotiate_offer(
     // succeeded — every step above this point is fallible (`?`), and joining
     // any earlier would leak a `ParticipantPipeline` with no `PeerHandle`
     // ever created to call `leave_room` on an error return.
-    crate::voice::join_room(room_id, peer_id);
+    crate::voice::join_room(room_id, peer_id)
+        .map_err(|e| webrtc::Error::new(format!("gstreamer join failed: {e}")))?;
 
     // Outbound loop: pull this participant's mixed-and-encoded output and
     // write it to the outbound track. `pull_rtp` is a real thread-blocking
@@ -383,14 +391,10 @@ async fn negotiate_offer(
     // the room-wide lock is never held across that blocking call (again, see
     // `RoomPipeline::get_participant`'s doc comment).
     let peer_id_for_outbound = peer_id.to_string();
-    let room_id_for_outbound = room_id.to_string();
-    // Same reasoning as the inbound loop above — use plain tokio::spawn rather
-    // than actix::spawn/spawn_local.
     let outbound_handle = tokio::spawn(async move {
         let mut sent_count: u64 = 0;
         loop {
-            let Some(participant) =
-                crate::voice::get_participant(&room_id_for_outbound, &peer_id_for_outbound)
+            let Some(participant) = crate::voice::get_participant(room_id, &peer_id_for_outbound)
             else {
                 break; // participant removed from the room — normal on teardown
             };
@@ -445,6 +449,7 @@ async fn negotiate_offer(
 #[rtype(result = "()")]
 struct VoiceOfferReady {
     request_id: Option<String>,
+    room_id: i64,
     peer: PeerHandle,
     answer_sdp: String,
 }
@@ -452,21 +457,26 @@ struct VoiceOfferReady {
 impl Handler<VoiceOfferReady> for ChatWs {
     type Result = ();
     fn handle(&mut self, msg: VoiceOfferReady, ctx: &mut Self::Context) {
-        if let Some(voice) = self.session.voice.as_mut() {
+        if let Some(voice) = self
+            .session
+            .voice
+            .as_mut()
+            .filter(|v| v.room_id == msg.room_id)
+        {
             voice.peer = Some(msg.peer);
             ctx.binary(voice_service::voice_answer_payload(
                 msg.request_id.as_deref(),
                 &msg.answer_sdp,
             ));
         } else {
-            // User left voice while negotiate_offer was in flight;
+            // User left voice (or switched voice room) while negotiate_offer was in flight;
             // clean up the GStreamer room pipeline that negotiate_offer joined.
-            let room_id = self.room_id.clone();
+            let room_id = msg.room_id;
             let peer_id = msg.peer.peer_id.clone();
-            crate::voice::unregister_voice_participant(&room_id, &peer_id);
+            crate::voice::unregister_voice_participant(room_id, &peer_id);
             drop(msg.peer);
             task::spawn_blocking(move || {
-                crate::voice::leave_room(&room_id, &peer_id);
+                crate::voice::leave_room(room_id, &peer_id);
             });
         }
     }
@@ -476,14 +486,24 @@ impl Handler<VoiceOfferReady> for ChatWs {
 #[rtype(result = "()")]
 struct VoiceOfferFailed {
     request_id: Option<String>,
+    room_id: i64,
 }
 
 impl Handler<VoiceOfferFailed> for ChatWs {
     type Result = ();
     fn handle(&mut self, msg: VoiceOfferFailed, ctx: &mut Self::Context) {
+        if self
+            .session
+            .voice
+            .as_ref()
+            .is_some_and(|v| v.room_id == msg.room_id)
+        {
+            self.do_voice_leave();
+        }
         ctx.binary(voice_service::voice_error_payload(
             msg.request_id.as_deref(),
             "VOICE_OFFER_FAILED",
+            Some(msg.room_id),
         ));
     }
 }
@@ -503,6 +523,7 @@ mod tests {
     fn voice_session_state_set_and_clear() {
         let mut session = ChatSessionState::new();
         session.voice = Some(VoiceSessionState {
+            room_id: 1,
             sender_id: "id1".into(),
             sender_name: "Alice".into(),
             peer: None,

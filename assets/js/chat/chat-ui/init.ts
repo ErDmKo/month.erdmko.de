@@ -17,6 +17,8 @@ import {
     SERVER_FRAME_PAYLOAD_VARIANT,
     SERVER_FRAME_PAYLOAD_VALUE,
     SERVER_JOINED_SENDER_ID,
+    SERVER_JOINED_ROOM_SLUG,
+    SERVER_JOINED_ROOM_ID,
     SERVER_ERROR_REQUEST_ID,
     SERVER_ERROR_CODE,
     SERVER_ERROR_MESSAGE,
@@ -55,6 +57,8 @@ import {
     CHAT_UI_STATE_JOIN_IN_FLIGHT,
     CHAT_UI_STATE_IS_ONLINE,
     CHAT_UI_STATE_NICKNAME,
+    CHAT_UI_STATE_ROOM_ID,
+    CHAT_UI_STATE_ROOM_SLUG,
     CHAT_UI_STATE_STATUS,
     CHAT_UI_STATE_ERROR,
     createChatUiState,
@@ -121,7 +125,12 @@ export const initChatUi =
         const state = createChatUiState(
             savedNickname && savedNickname.length <= MAX_NICKNAME_LEN
                 ? savedNickname
-                : ''
+                : '',
+            '',
+            false,
+            0,
+            '',
+            roomId
         );
         const refs = mountChatUi(
             ctx,
@@ -155,7 +164,7 @@ export const initChatUi =
         // ── WebSocket setup ───────────────────────────────────────────────────
 
         const wsProtocol = ctx.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${wsProtocol}//${ctx.location.host}/ws/chat/${encodeURIComponent(roomId)}`;
+        const wsUrl = `${wsProtocol}//${ctx.location.host}/ws/chat`;
         let ws: WebSocket;
         let pingTimer: number | undefined;
 
@@ -238,6 +247,7 @@ export const initChatUi =
                 state[CHAT_UI_STATE_IS_ONLINE][SIGNAL_SET](false);
                 state[CHAT_UI_STATE_IS_JOINED][SIGNAL_SET](false);
                 state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_SET](false);
+                state[CHAT_UI_STATE_ROOM_ID][SIGNAL_SET](0);
                 chatUiObs(bindArg([CHAT_UI_JOINED, null] as const, trigger));
             };
 
@@ -314,6 +324,18 @@ export const initChatUi =
                 }
             }
             if (event[SERVER_FRAME_PAYLOAD_VARIANT] === SERVER_FRAME_JOINED) {
+                const joined = event[SERVER_FRAME_PAYLOAD_VALUE];
+                const currentRoom =
+                    state[CHAT_UI_STATE_ROOM_SLUG][SIGNAL_GET]();
+                if (
+                    joined[SERVER_JOINED_ROOM_SLUG] &&
+                    joined[SERVER_JOINED_ROOM_SLUG] !== currentRoom
+                ) {
+                    return;
+                }
+                state[CHAT_UI_STATE_ROOM_ID][SIGNAL_SET](
+                    joined[SERVER_JOINED_ROOM_ID]
+                );
                 state[CHAT_UI_STATE_IS_JOINED][SIGNAL_SET](true);
                 state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_SET](false);
                 setError('');
@@ -321,9 +343,7 @@ export const initChatUi =
                     bindArg(
                         [
                             CHAT_UI_JOINED,
-                            event[SERVER_FRAME_PAYLOAD_VALUE][
-                                SERVER_JOINED_SENDER_ID
-                            ],
+                            joined[SERVER_JOINED_SENDER_ID],
                         ] as const,
                         trigger
                     )

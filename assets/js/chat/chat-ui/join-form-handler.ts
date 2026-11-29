@@ -33,6 +33,7 @@ import {
     CHAT_UI_STATE_JOIN_IN_FLIGHT,
     CHAT_UI_STATE_NICKNAME,
     CHAT_UI_STATE_PENDING_TX_HASH,
+    CHAT_UI_STATE_ROOM_SLUG,
     CHAT_UI_STATE_WALLET_ADDRESS,
 } from './state';
 import type { ChatUiState } from './state';
@@ -234,11 +235,16 @@ export const handleJoinSubmit = (
         }
         return;
     }
+    const roomSlug = state[CHAT_UI_STATE_ROOM_SLUG][SIGNAL_GET]().trim();
+    if (!roomSlug) {
+        state[CHAT_UI_STATE_ERROR][SIGNAL_SET]('Room slug is required.');
+        return;
+    }
     state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_SET](true);
     state[CHAT_UI_STATE_ERROR][SIGNAL_SET]('');
     outgoing(
         bindArg(
-            [CLIENT_FRAME_JOIN, [`join-${ctx.Date.now()}`, nickname]] as const,
+            [CLIENT_FRAME_JOIN, [`join-${ctx.Date.now()}`, roomSlug]] as const,
             trigger
         )
     );
@@ -259,16 +265,13 @@ export const tryAutoJoin = (
     }
     const wallet = state[CHAT_UI_STATE_WALLET_ADDRESS][SIGNAL_GET]();
     if (!wallet) return;
-    let nickname = state[CHAT_UI_STATE_NICKNAME][SIGNAL_GET]().trim();
-    if (!isValidNickname(nickname)) {
-        nickname = `user_${wallet.slice(2, 8)}`;
-        state[CHAT_UI_STATE_NICKNAME][SIGNAL_SET](nickname);
-    }
+    const roomSlug = state[CHAT_UI_STATE_ROOM_SLUG][SIGNAL_GET]().trim();
+    if (!roomSlug) return;
     state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_SET](true);
     state[CHAT_UI_STATE_ERROR][SIGNAL_SET]('');
     outgoing(
         bindArg(
-            [CLIENT_FRAME_JOIN, [`join-${ctx.Date.now()}`, nickname]] as const,
+            [CLIENT_FRAME_JOIN, [`join-${ctx.Date.now()}`, roomSlug]] as const,
             trigger
         )
     );

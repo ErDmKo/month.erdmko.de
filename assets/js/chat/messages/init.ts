@@ -1,4 +1,12 @@
-import { bindArg, cleanHtml, observer, on, trigger, Task } from '../../utils';
+import {
+    bindArg,
+    cleanHtml,
+    observer,
+    on,
+    SIGNAL_GET,
+    trigger,
+    Task,
+} from '../../utils';
 import {
     SERVER_FRAME_HISTORY,
     SERVER_FRAME_MESSAGE,
@@ -7,8 +15,11 @@ import {
     SERVER_FRAME_PAYLOAD_VARIANT,
     SERVER_FRAME_PAYLOAD_VALUE,
     SERVER_HISTORY_ITEMS,
+    SERVER_HISTORY_ROOM_ID,
     SERVER_MESSAGE_ITEM,
+    CHAT_ITEM_ROOM_ID,
     SERVER_DELETED_MESSAGE_ID,
+    SERVER_DELETED_ROOM_ID,
     SERVER_ERROR_REQUEST_ID,
     SERVER_ERROR_MESSAGE,
     CLIENT_FRAME_DELETE,
@@ -25,11 +36,13 @@ import {
     CHAT_UI_EVENT_TYPE,
     CHAT_UI_INIT,
     CHAT_UI_INIT_REFS,
+    CHAT_UI_INIT_STATE,
     CHAT_UI_JOINED,
     CHAT_UI_JOINED_SENDER_ID,
     CHAT_UI_ERROR,
 } from '../chat-ui/events';
 import type { ChatUiObs, ChatUiEvent } from '../chat-ui/events';
+import { CHAT_UI_STATE_ROOM_ID } from '../chat-ui/state';
 import { CHAT_REF_MESSAGES } from '../chat-ui/template';
 
 export const initMessages =
@@ -40,8 +53,6 @@ export const initMessages =
         const incoming = socket[CHAT_SOCKET_INCOMING];
         const waitForMessageId = makeWaitForMessageId(incoming);
         let selfSenderId: string | null = null;
-
-        // ── WS event reactions ────────────────────────────────────────────────
 
         on((wsEvent: ServerFramePayload) => {
             if (
@@ -62,8 +73,6 @@ export const initMessages =
             }
         }, incoming);
 
-        // ── chatUiObs reactions ───────────────────────────────────────────────
-
         chatUiObs(
             bindArg((event: ChatUiEvent) => {
                 if (event[CHAT_UI_EVENT_TYPE] === CHAT_UI_JOINED) {
@@ -74,23 +83,31 @@ export const initMessages =
                 if (event[CHAT_UI_EVENT_TYPE] !== CHAT_UI_INIT) return;
 
                 const refs = event[CHAT_UI_INIT_REFS];
+                const state = event[CHAT_UI_INIT_STATE];
 
-                // subscribe to WS history/message/deleted now that we have refs
                 on((wsEvent: ServerFramePayload) => {
+                    const currentRoomId =
+                        state[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET]();
                     if (
                         wsEvent[SERVER_FRAME_PAYLOAD_VARIANT] ===
                         SERVER_FRAME_HISTORY
                     ) {
+                        const history = wsEvent[SERVER_FRAME_PAYLOAD_VALUE];
+                        if (
+                            history[SERVER_HISTORY_ROOM_ID] &&
+                            history[SERVER_HISTORY_ROOM_ID] !== currentRoomId
+                        ) {
+                            return;
+                        }
                         cleanHtml(refs[CHAT_REF_MESSAGES]);
-                        wsEvent[SERVER_FRAME_PAYLOAD_VALUE][
-                            SERVER_HISTORY_ITEMS
-                        ].forEach((item) => {
+                        history[SERVER_HISTORY_ITEMS].forEach((item) => {
                             renderMessage(
                                 ctx,
                                 socket,
                                 refs[CHAT_REF_MESSAGES],
                                 item,
-                                selfSenderId
+                                selfSenderId,
+                                currentRoomId
                             );
                         });
                         return;
@@ -103,22 +120,35 @@ export const initMessages =
                             wsEvent[SERVER_FRAME_PAYLOAD_VALUE][
                                 SERVER_MESSAGE_ITEM
                             ];
-                        if (item)
+                        if (
+                            item &&
+                            (!item[CHAT_ITEM_ROOM_ID] ||
+                                item[CHAT_ITEM_ROOM_ID] === currentRoomId)
+                        ) {
                             renderMessage(
                                 ctx,
                                 socket,
                                 refs[CHAT_REF_MESSAGES],
                                 item,
-                                selfSenderId
+                                selfSenderId,
+                                currentRoomId
                             );
+                        }
                         return;
                     }
                     if (
                         wsEvent[SERVER_FRAME_PAYLOAD_VARIANT] ===
                         SERVER_FRAME_DELETED
                     ) {
+                        const deleted = wsEvent[SERVER_FRAME_PAYLOAD_VALUE];
+                        if (
+                            deleted[SERVER_DELETED_ROOM_ID] &&
+                            deleted[SERVER_DELETED_ROOM_ID] !== currentRoomId
+                        ) {
+                            return;
+                        }
                         const target = refs[CHAT_REF_MESSAGES].querySelector(
-                            `[data-message-id="${wsEvent[SERVER_FRAME_PAYLOAD_VALUE][SERVER_DELETED_MESSAGE_ID]}"]`
+                            `[data-message-id="${deleted[SERVER_DELETED_MESSAGE_ID]}"]`
                         );
                         if (target) target.remove();
                     }
@@ -137,11 +167,17 @@ export const initMessages =
                         const messageId = rawId ? Number(rawId) : NaN;
                         if (!Number.isInteger(messageId) || messageId <= 0)
                             return;
+                        const roomId =
+                            state[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET]();
                         outgoing(
                             bindArg(
                                 [
                                     CLIENT_FRAME_DELETE,
-                                    [`delete-${ctx.Date.now()}`, messageId],
+                                    [
+                                        `delete-${ctx.Date.now()}`,
+                                        messageId,
+                                        roomId,
+                                    ],
                                 ] as const,
                                 trigger
                             )

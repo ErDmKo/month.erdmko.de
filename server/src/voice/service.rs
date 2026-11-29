@@ -45,6 +45,7 @@ impl Drop for PeerHandle {
 }
 
 pub struct VoiceSessionState {
+    pub room_id: i64,
     pub sender_id: String,
     pub sender_name: String,
     pub peer: Option<PeerHandle>,
@@ -59,7 +60,7 @@ fn server_frame(payload: server_frame::Payload) -> Vec<u8> {
     .encode_to_vec()
 }
 
-pub fn voice_state_payload(participants: Vec<(String, String)>) -> Vec<u8> {
+pub fn voice_state_payload(room_id: i64, participants: Vec<(String, String)>) -> Vec<u8> {
     server_frame(server_frame::Payload::VoiceState(ServerVoiceState {
         participants: participants
             .into_iter()
@@ -68,6 +69,7 @@ pub fn voice_state_payload(participants: Vec<(String, String)>) -> Vec<u8> {
                 sender_name,
             })
             .collect(),
+        room_id,
     }))
 }
 
@@ -86,9 +88,10 @@ pub fn voice_ice_payload(candidate: &str, sdp_mid: &str, sdp_mline_idx: u32) -> 
     }))
 }
 
-pub fn voice_error_payload(request_id: Option<&str>, code: &str) -> Vec<u8> {
+pub fn voice_error_payload(request_id: Option<&str>, code: &str, room_id: Option<i64>) -> Vec<u8> {
     server_frame(server_frame::Payload::VoiceError(ServerVoiceError {
         request_id: request_id.unwrap_or("").to_string(),
         code: code.to_string(),
+        room_id: room_id.unwrap_or(0),
     }))
 }

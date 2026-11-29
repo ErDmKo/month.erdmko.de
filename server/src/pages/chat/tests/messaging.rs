@@ -5,11 +5,11 @@ use rand::random;
 #[actix_web::test]
 async fn join_sends_joined_and_history() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
-    chat_db::create_room_if_not_exists(&ctx, &room_id)
+    let room_slug = format!("room-{}", random::<u64>());
+    let expected_room_id = chat_db::create_room_if_not_exists(&ctx, &room_slug)
         .await
         .unwrap();
-    chat_db::insert_message(&ctx, &room_id, "u1", "alice", "hello history")
+    chat_db::insert_message(&ctx, &room_slug, "u1", "alice", "hello history")
         .await
         .unwrap();
 
@@ -22,8 +22,6 @@ async fn join_sends_joined_and_history() {
             .app_data(sctx.clone())
             .service(chat_ws_page_handler)
     })
-    // See spawn_server! macro comment in helpers.rs — avoids actix-web's
-    // default 30s graceful-shutdown wait for the still-open WS connection.
     .shutdown_timeout(0)
     .listen(listener)
     .unwrap()
@@ -33,26 +31,36 @@ async fn join_sends_joined_and_history() {
 
     let cookie = issue_paid_cookie_for_addr(addr, "dima");
     let (_resp, mut ws) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", cookie)
         .connect()
         .await
         .unwrap();
 
-    ws.send(awc::ws::Message::Binary(encode_join("r1", "dima").into()))
-        .await
-        .unwrap();
+    ws.send(awc::ws::Message::Binary(
+        encode_join("r1", &room_slug).into(),
+    ))
+    .await
+    .unwrap();
 
     let first = read_next_binary(&mut ws).await;
     let second = read_next_binary(&mut ws).await;
     let frames = vec![first, second];
 
-    assert!(
-        frames
-            .iter()
-            .any(|f| matches!(f, server_frame::Payload::Joined(_)))
-    );
+    let joined = frames
+        .iter()
+        .find_map(|f| {
+            if let server_frame::Payload::Joined(j) = f {
+                Some(j)
+            } else {
+                None
+            }
+        })
+        .expect("joined frame");
+    assert_eq!(joined.room_slug, room_slug);
+    assert_eq!(joined.room_id, expected_room_id);
+    assert_eq!(joined.sender_name, "dima");
 
     let history = frames
         .iter()
@@ -64,6 +72,7 @@ async fn join_sends_joined_and_history() {
             }
         })
         .expect("history frame");
+    assert_eq!(history.room_id, expected_room_id);
     assert!(history.items.iter().any(|i| i.body == "hello history"));
 
     handle.stop(true).await;
@@ -72,16 +81,16 @@ async fn join_sends_joined_and_history() {
 #[actix_web::test]
 async fn message_broadcasts_only_inside_room() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let other_room = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx);
 
-    let mut ws1 = ws_join!(addr, room_id, "alice");
-    let mut ws2 = ws_join!(addr, room_id, "bob");
-    let mut ws_other = ws_join!(addr, other_room, "charlie");
+    let (mut ws1, room_id) = ws_join!(addr, room_slug, "alice");
+    let (mut ws2, _) = ws_join!(addr, room_slug, "bob");
+    let (mut ws_other, _) = ws_join!(addr, other_room, "charlie");
 
     ws1.send(awc::ws::Message::Binary(
-        encode_message("m1", "hello room").into(),
+        encode_message("m1", room_id, "hello room").into(),
     ))
     .await
     .unwrap();
@@ -97,16 +106,18 @@ async fn message_broadcasts_only_inside_room() {
     .await
     .expect("ws2 message");
 
-    let body1 = match msg1 {
-        server_frame::Payload::Message(m) => m.item.unwrap().body,
+    let item1 = match msg1 {
+        server_frame::Payload::Message(m) => m.item.unwrap(),
         _ => unreachable!(),
     };
-    let body2 = match msg2 {
-        server_frame::Payload::Message(m) => m.item.unwrap().body,
+    let item2 = match msg2 {
+        server_frame::Payload::Message(m) => m.item.unwrap(),
         _ => unreachable!(),
     };
-    assert_eq!(body1, "hello room");
-    assert_eq!(body2, "hello room");
+    assert_eq!(item1.body, "hello room");
+    assert_eq!(item1.room_id, room_id);
+    assert_eq!(item2.body, "hello room");
+    assert_eq!(item2.room_id, room_id);
 
     let no_msg = actix_web::rt::time::timeout(Duration::from_millis(300), ws_other.next()).await;
     assert!(no_msg.is_err(), "other room should not receive broadcast");
@@ -117,12 +128,12 @@ async fn message_broadcasts_only_inside_room() {
 #[actix_web::test]
 async fn oversized_payload_returns_bad_payload_and_connection_survives() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx);
 
     let cookie = issue_paid_cookie_for_addr(addr, "dima");
     let (_resp, mut ws) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", cookie)
         .connect()
@@ -137,10 +148,11 @@ async fn oversized_payload_returns_bad_payload_and_connection_survives() {
     let err = unwrap_error(read_next_binary(&mut ws).await);
     assert_eq!(err.code, "BAD_PAYLOAD");
 
-    // connection should survive — join normally
-    ws.send(awc::ws::Message::Binary(encode_join("j2", "dima").into()))
-        .await
-        .unwrap();
+    ws.send(awc::ws::Message::Binary(
+        encode_join("j2", &room_slug).into(),
+    ))
+    .await
+    .unwrap();
     let f1 = read_next_binary(&mut ws).await;
     let f2 = read_next_binary(&mut ws).await;
     assert!(
@@ -157,13 +169,13 @@ async fn rate_limit_returns_rate_limited_error() {
     use crate::chat::service as chat_service;
 
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx);
-    let mut ws = ws_join!(addr, room_id, "alice");
+    let (mut ws, room_id) = ws_join!(addr, room_slug, "alice");
 
     for i in 0..(chat_service::RATE_LIMIT_MAX_MESSAGES + 1) {
         ws.send(awc::ws::Message::Binary(
-            encode_message(&format!("m{i}"), &format!("hello-{i}")).into(),
+            encode_message(&format!("m{i}"), room_id, &format!("hello-{i}")).into(),
         ))
         .await
         .unwrap();
@@ -187,19 +199,18 @@ async fn rate_limit_returns_rate_limited_error() {
 #[actix_web::test]
 async fn malformed_payload_does_not_break_connection() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx);
 
     let cookie = issue_paid_cookie_for_addr(addr, "alice");
     let (_resp, mut ws) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", cookie)
         .connect()
         .await
         .unwrap();
 
-    // non-empty bytes that won't parse as a valid ClientFrame oneof
     ws.send(awc::ws::Message::Binary(vec![0xFF, 0xFF, 0xFF].into()))
         .await
         .unwrap();
@@ -207,9 +218,11 @@ async fn malformed_payload_does_not_break_connection() {
     let err = unwrap_error(read_next_binary(&mut ws).await);
     assert_eq!(err.code, "BAD_PAYLOAD");
 
-    ws.send(awc::ws::Message::Binary(encode_join("j2", "alice").into()))
-        .await
-        .unwrap();
+    ws.send(awc::ws::Message::Binary(
+        encode_join("j2", &room_slug).into(),
+    ))
+    .await
+    .unwrap();
     let f1 = read_next_binary(&mut ws).await;
     let f2 = read_next_binary(&mut ws).await;
     assert!(
@@ -224,14 +237,14 @@ async fn malformed_payload_does_not_break_connection() {
 #[actix_web::test]
 async fn delete_broadcasts_deleted_event_to_room_clients() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx);
 
-    let mut ws1 = ws_join!(addr, room_id, "alice");
-    let mut ws2 = ws_join!(addr, room_id, "bob");
+    let (mut ws1, room_id) = ws_join!(addr, room_slug, "alice");
+    let (mut ws2, _) = ws_join!(addr, room_slug, "bob");
 
     ws1.send(awc::ws::Message::Binary(
-        encode_message("m1", "hello").into(),
+        encode_message("m1", room_id, "hello").into(),
     ))
     .await
     .unwrap();
@@ -253,7 +266,7 @@ async fn delete_broadcasts_deleted_event_to_room_clients() {
     };
 
     ws1.send(awc::ws::Message::Binary(
-        encode_delete("d1", message_id).into(),
+        encode_delete("d1", room_id, message_id).into(),
     ))
     .await
     .unwrap();
@@ -269,16 +282,18 @@ async fn delete_broadcasts_deleted_event_to_room_clients() {
     .await
     .expect("ws2 deleted");
 
-    let id1 = match del1 {
-        server_frame::Payload::Deleted(d) => d.message_id,
+    let d1 = match del1 {
+        server_frame::Payload::Deleted(d) => d,
         _ => unreachable!(),
     };
-    let id2 = match del2 {
-        server_frame::Payload::Deleted(d) => d.message_id,
+    let d2 = match del2 {
+        server_frame::Payload::Deleted(d) => d,
         _ => unreachable!(),
     };
-    assert_eq!(id1, message_id);
-    assert_eq!(id2, message_id);
+    assert_eq!(d1.message_id, message_id);
+    assert_eq!(d1.room_id, room_id);
+    assert_eq!(d2.message_id, message_id);
+    assert_eq!(d2.room_id, room_id);
 
     handle.stop(true).await;
 }
@@ -286,22 +301,22 @@ async fn delete_broadcasts_deleted_event_to_room_clients() {
 #[actix_web::test]
 async fn reconnecting_with_same_session_cookie_preserves_wallet_sender_id_and_nickname() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx.clone());
 
     let wallet_a = wallet_for_label("wallet_alice");
-    let cookie_a = issue_test_session_cookie(&ctx, &wallet_a, true);
+    let cookie_a =
+        issue_test_session_cookie_with_nickname(&ctx, &wallet_a, true, Some("alice_eth"));
 
-    // First connection: join with "alice_eth"
     let (_resp1, mut ws1) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", cookie_a.clone())
         .connect()
         .await
         .unwrap();
     ws1.send(awc::ws::Message::Binary(
-        encode_join("j1", "alice_eth").into(),
+        encode_join("j1", &room_slug).into(),
     ))
     .await
     .unwrap();
@@ -312,20 +327,23 @@ async fn reconnecting_with_same_session_cookie_preserves_wallet_sender_id_and_ni
     };
     assert_eq!(joined1.sender_id, wallet_a);
     assert_eq!(joined1.sender_name, "alice_eth");
+    assert_eq!(joined1.room_slug, room_slug);
+    assert!(joined1.room_id > 0);
     let _ = read_next_binary(&mut ws1).await; // history
     drop(ws1);
 
-    // Reconnect with the same session cookie and empty nickname: preserves wallet sender_id and saved nickname
     let (_resp2, mut ws2) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", cookie_a)
         .connect()
         .await
         .unwrap();
-    ws2.send(awc::ws::Message::Binary(encode_join("j2", "").into()))
-        .await
-        .unwrap();
+    ws2.send(awc::ws::Message::Binary(
+        encode_join("j2", &room_slug).into(),
+    ))
+    .await
+    .unwrap();
 
     let joined2 = match read_next_binary(&mut ws2).await {
         server_frame::Payload::Joined(j) => j,
@@ -333,6 +351,8 @@ async fn reconnecting_with_same_session_cookie_preserves_wallet_sender_id_and_ni
     };
     assert_eq!(joined2.sender_id, wallet_a);
     assert_eq!(joined2.sender_name, "alice_eth");
+    assert_eq!(joined2.room_slug, room_slug);
+    assert_eq!(joined2.room_id, joined1.room_id);
 
     handle.stop(true).await;
 }
@@ -340,47 +360,33 @@ async fn reconnecting_with_same_session_cookie_preserves_wallet_sender_id_and_ni
 #[actix_web::test]
 async fn ws_upgrade_rejects_missing_invalid_expired_and_revoked_sessions() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx.clone());
 
-    // 1. Missing cookie -> 401 Unauthorized
     let no_cookie_err = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .connect()
         .await
         .err()
         .expect("missing session cookie must fail upgrade");
-    assert!(
-        matches!(
-            no_cookie_err,
-            awc::error::WsClientError::InvalidResponseStatus(
-                actix_web::http::StatusCode::UNAUTHORIZED
-            )
-        ),
-        "expected 401 UNAUTHORIZED for missing cookie, got {no_cookie_err:?}"
-    );
+    assert!(matches!(
+        no_cookie_err,
+        awc::error::WsClientError::InvalidResponseStatus(actix_web::http::StatusCode::UNAUTHORIZED)
+    ));
 
-    // 2. Unknown token -> 401 Unauthorized
     let unknown_cookie_err = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", "month_session=unknown_token_123")
         .connect()
         .await
         .err()
         .expect("unknown session token must fail upgrade");
-    assert!(
-        matches!(
-            unknown_cookie_err,
-            awc::error::WsClientError::InvalidResponseStatus(
-                actix_web::http::StatusCode::UNAUTHORIZED
-            )
-        ),
-        "expected 401 UNAUTHORIZED for unknown token, got {unknown_cookie_err:?}"
-    );
+    assert!(matches!(
+        unknown_cookie_err,
+        awc::error::WsClientError::InvalidResponseStatus(actix_web::http::StatusCode::UNAUTHORIZED)
+    ));
 
-    // 3. Expired session token (even for a paid wallet) -> 401 Unauthorized
     let paid_wallet = wallet_for_label("paid_expired_session");
     let _ = issue_test_session_cookie(&ctx, &paid_wallet, true);
     let expired_token = {
@@ -390,24 +396,18 @@ async fn ws_upgrade_rejects_missing_invalid_expired_and_revoked_sessions() {
         session.token
     };
     let expired_cookie_err = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", format!("month_session={expired_token}"))
         .connect()
         .await
         .err()
         .expect("expired session token must fail upgrade");
-    assert!(
-        matches!(
-            expired_cookie_err,
-            awc::error::WsClientError::InvalidResponseStatus(
-                actix_web::http::StatusCode::UNAUTHORIZED
-            )
-        ),
-        "expected 401 UNAUTHORIZED for expired token, got {expired_cookie_err:?}"
-    );
+    assert!(matches!(
+        expired_cookie_err,
+        awc::error::WsClientError::InvalidResponseStatus(actix_web::http::StatusCode::UNAUTHORIZED)
+    ));
 
-    // 4. Revoked session token -> 401 Unauthorized
     let revoked_wallet = wallet_for_label("paid_revoked_session");
     let revoked_cookie = issue_test_session_cookie(&ctx, &revoked_wallet, true);
     let revoked_token = revoked_cookie
@@ -419,22 +419,17 @@ async fn ws_upgrade_rejects_missing_invalid_expired_and_revoked_sessions() {
         assert!(crate::auth::db::revoke_session(&conn, &revoked_token).unwrap());
     }
     let revoked_cookie_err = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", revoked_cookie)
         .connect()
         .await
         .err()
         .expect("revoked session token must fail upgrade");
-    assert!(
-        matches!(
-            revoked_cookie_err,
-            awc::error::WsClientError::InvalidResponseStatus(
-                actix_web::http::StatusCode::UNAUTHORIZED
-            )
-        ),
-        "expected 401 UNAUTHORIZED for revoked token, got {revoked_cookie_err:?}"
-    );
+    assert!(matches!(
+        revoked_cookie_err,
+        awc::error::WsClientError::InvalidResponseStatus(actix_web::http::StatusCode::UNAUTHORIZED)
+    ));
 
     handle.stop(true).await;
 }
@@ -442,32 +437,25 @@ async fn ws_upgrade_rejects_missing_invalid_expired_and_revoked_sessions() {
 #[actix_web::test]
 async fn unpaid_wallet_is_rejected_on_upgrade_and_join_with_payment_required() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx.clone());
 
     let unpaid_wallet = wallet_for_label("unpaid_user");
     let unpaid_cookie = issue_test_session_cookie(&ctx, &unpaid_wallet, false);
 
-    // 1. Unpaid wallet is rejected at HTTP WebSocket upgrade with 403 Forbidden
     let upgrade_err = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", unpaid_cookie)
         .connect()
         .await
         .err()
         .expect("unpaid wallet must be rejected at WS upgrade");
-    assert!(
-        matches!(
-            upgrade_err,
-            awc::error::WsClientError::InvalidResponseStatus(
-                actix_web::http::StatusCode::FORBIDDEN
-            )
-        ),
-        "expected 403 FORBIDDEN for unpaid wallet upgrade, got {upgrade_err:?}"
-    );
+    assert!(matches!(
+        upgrade_err,
+        awc::error::WsClientError::InvalidResponseStatus(actix_web::http::StatusCode::FORBIDDEN)
+    ));
 
-    // 2. Wallet with expired paid access at upgrade time is rejected with 403 Forbidden
     let expired_access_wallet = wallet_for_label("expired_access_user");
     let expired_access_cookie = issue_test_session_cookie(&ctx, &expired_access_wallet, true);
     {
@@ -484,28 +472,23 @@ async fn unpaid_wallet_is_rejected_on_upgrade_and_join_with_payment_required() {
         .unwrap();
     }
     let expired_access_err = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", expired_access_cookie)
         .connect()
         .await
         .err()
         .expect("expired paid access wallet must be rejected at WS upgrade");
-    assert!(
-        matches!(
-            expired_access_err,
-            awc::error::WsClientError::InvalidResponseStatus(
-                actix_web::http::StatusCode::FORBIDDEN
-            )
-        ),
-        "expected 403 FORBIDDEN for expired paid access upgrade, got {expired_access_err:?}"
-    );
+    assert!(matches!(
+        expired_access_err,
+        awc::error::WsClientError::InvalidResponseStatus(actix_web::http::StatusCode::FORBIDDEN)
+    ));
 
-    // 3. Wallet whose paid access expires after upgrade but before Join is rejected with PAYMENT_REQUIRED
     let expiring_wallet = wallet_for_label("expiring_before_join_user");
-    let expiring_cookie = issue_test_session_cookie(&ctx, &expiring_wallet, true);
+    let expiring_cookie =
+        issue_test_session_cookie_with_nickname(&ctx, &expiring_wallet, true, Some("expiring"));
     let (_resp, mut ws) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", expiring_cookie)
         .connect()
@@ -527,7 +510,7 @@ async fn unpaid_wallet_is_rejected_on_upgrade_and_join_with_payment_required() {
     }
 
     ws.send(awc::ws::Message::Binary(
-        encode_join("j-unpaid", "unpaid_nick").into(),
+        encode_join("j-unpaid", &room_slug).into(),
     ))
     .await
     .unwrap();
@@ -539,17 +522,15 @@ async fn unpaid_wallet_is_rejected_on_upgrade_and_join_with_payment_required() {
 }
 
 #[actix_web::test]
-async fn second_wallet_claiming_taken_nickname_receives_nickname_taken() {
+async fn wallet_without_profile_nickname_cannot_join_room() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx.clone());
 
-    let _ws_alice = ws_join!(addr, room_id, "shared_nick");
-
-    let wallet_bob = wallet_for_label("distinct_bob_wallet");
+    let wallet_bob = wallet_for_label("no_nick_bob_wallet");
     let cookie_bob = issue_test_session_cookie(&ctx, &wallet_bob, true);
     let (_resp, mut ws_bob) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", cookie_bob)
         .connect()
@@ -558,13 +539,13 @@ async fn second_wallet_claiming_taken_nickname_receives_nickname_taken() {
 
     ws_bob
         .send(awc::ws::Message::Binary(
-            encode_join("j-bob", "shared_nick").into(),
+            encode_join("j-no-nick", &room_slug).into(),
         ))
         .await
         .unwrap();
 
     let err = unwrap_error(read_next_binary(&mut ws_bob).await);
-    assert_eq!(err.code, "NICKNAME_TAKEN");
+    assert_eq!(err.code, "VALIDATION_ERROR");
 
     handle.stop(true).await;
 }
@@ -572,15 +553,14 @@ async fn second_wallet_claiming_taken_nickname_receives_nickname_taken() {
 #[actix_web::test]
 async fn wallet_a_cannot_delete_wallet_b_message() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx);
 
-    let mut ws_a = ws_join!(addr, room_id, "alice");
-    let mut ws_b = ws_join!(addr, room_id, "bob");
+    let (mut ws_a, room_id) = ws_join!(addr, room_slug, "alice");
+    let (mut ws_b, _) = ws_join!(addr, room_slug, "bob");
 
-    // Wallet B sends a message
     ws_b.send(awc::ws::Message::Binary(
-        encode_message("m-b", "bob message").into(),
+        encode_message("m-b", room_id, "bob message").into(),
     ))
     .await
     .unwrap();
@@ -601,9 +581,8 @@ async fn wallet_a_cannot_delete_wallet_b_message() {
         _ => unreachable!(),
     };
 
-    // Wallet A attempts to delete Wallet B's message -> receives VALIDATION_ERROR
     ws_a.send(awc::ws::Message::Binary(
-        encode_delete("del-unauth", bob_message_id).into(),
+        encode_delete("del-unauth", room_id, bob_message_id).into(),
     ))
     .await
     .unwrap();
@@ -617,28 +596,27 @@ async fn wallet_a_cannot_delete_wallet_b_message() {
 #[actix_web::test]
 async fn unjoined_and_failed_join_connections_do_not_receive_room_broadcasts() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx.clone());
 
-    // 1. Alice joins the room normally
-    let mut ws_alice = ws_join!(addr, room_id, "alice");
+    let (mut ws_alice, room_id) = ws_join!(addr, room_slug, "alice");
 
-    // 2. Bob opens an authenticated, paid WS connection to the same room but does NOT send Join
     let wallet_bob = wallet_for_label("unjoined_bob");
-    let cookie_bob = issue_test_session_cookie(&ctx, &wallet_bob, true);
+    let cookie_bob =
+        issue_test_session_cookie_with_nickname(&ctx, &wallet_bob, true, Some("unjoined_bob"));
     let (_resp_b, mut ws_bob_unjoined) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", cookie_bob)
         .connect()
         .await
         .unwrap();
 
-    // 3. Charlie opens an authenticated, paid WS connection and sends a Join that fails (NICKNAME_TAKEN)
     let wallet_charlie = wallet_for_label("failed_join_charlie");
-    let cookie_charlie = issue_test_session_cookie(&ctx, &wallet_charlie, true);
+    let cookie_charlie =
+        issue_test_session_cookie_with_nickname(&ctx, &wallet_charlie, true, Some("charlie"));
     let (_resp_c, mut ws_charlie) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room_id))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", cookie_charlie)
         .connect()
@@ -646,17 +624,16 @@ async fn unjoined_and_failed_join_connections_do_not_receive_room_broadcasts() {
         .unwrap();
     ws_charlie
         .send(awc::ws::Message::Binary(
-            encode_join("j-charlie-conflict", "alice").into(),
+            encode_join("j-charlie-bad", "bad/room").into(),
         ))
         .await
         .unwrap();
     let join_err = unwrap_error(read_next_binary(&mut ws_charlie).await);
-    assert_eq!(join_err.code, "NICKNAME_TAKEN");
+    assert_eq!(join_err.code, "VALIDATION_ERROR");
 
-    // 4. Alice sends a message, uploads an attachment, and deletes the message
     ws_alice
         .send(awc::ws::Message::Binary(
-            encode_message("m-secret", "secret paid message").into(),
+            encode_message("m-secret", room_id, "secret paid message").into(),
         ))
         .await
         .unwrap();
@@ -676,6 +653,7 @@ async fn unjoined_and_failed_join_connections_do_not_receive_room_broadcasts() {
         .send(awc::ws::Message::Binary(
             encode_upload_start(
                 "up-sec",
+                room_id,
                 msg_id,
                 "secret.txt",
                 att_bytes.len() as u32,
@@ -714,7 +692,7 @@ async fn unjoined_and_failed_join_connections_do_not_receive_room_broadcasts() {
 
     ws_alice
         .send(awc::ws::Message::Binary(
-            encode_delete("del-sec", msg_id).into(),
+            encode_delete("del-sec", room_id, msg_id).into(),
         ))
         .await
         .unwrap();
@@ -724,7 +702,6 @@ async fn unjoined_and_failed_join_connections_do_not_receive_room_broadcasts() {
     .await
     .expect("Alice receives deleted broadcast");
 
-    // 5. Neither unjoined Bob nor failed-join Charlie receives any broadcast frame
     let bob_recv =
         actix_web::rt::time::timeout(Duration::from_millis(300), ws_bob_unjoined.next()).await;
     assert!(
@@ -739,10 +716,9 @@ async fn unjoined_and_failed_join_connections_do_not_receive_room_broadcasts() {
         "connection with failed Join must not receive room broadcasts"
     );
 
-    // 6. Once Charlie sends a valid Join with an available nickname, Charlie receives subsequent broadcasts
     ws_charlie
         .send(awc::ws::Message::Binary(
-            encode_join("j-charlie-ok", "charlie").into(),
+            encode_join("j-charlie-ok", &room_slug).into(),
         ))
         .await
         .unwrap();
@@ -751,7 +727,7 @@ async fn unjoined_and_failed_join_connections_do_not_receive_room_broadcasts() {
 
     ws_alice
         .send(awc::ws::Message::Binary(
-            encode_message("m-after-join", "welcome charlie").into(),
+            encode_message("m-after-join", room_id, "welcome charlie").into(),
         ))
         .await
         .unwrap();
@@ -771,23 +747,241 @@ async fn unjoined_and_failed_join_connections_do_not_receive_room_broadcasts() {
 }
 
 #[actix_web::test]
+async fn roomless_ws_supports_ping_and_rejects_unjoined_room_actions_with_not_in_room() {
+    let ctx = setup_ctx();
+    let (addr, handle) = spawn_server!(ctx);
+
+    let cookie = issue_paid_cookie_for_addr(addr, "alice");
+    let (_resp, mut ws) = awc::Client::new()
+        .ws(format!("ws://{}/ws/chat", addr))
+        .set_header("Origin", "http://localhost:8080")
+        .set_header("Cookie", cookie)
+        .connect()
+        .await
+        .unwrap();
+
+    ws.send(awc::ws::Message::Binary(encode_ping("p1").into()))
+        .await
+        .unwrap();
+
+    ws.send(awc::ws::Message::Binary(
+        encode_message("m1", 42, "hello").into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        unwrap_error(read_next_binary(&mut ws).await).code,
+        "NOT_IN_ROOM"
+    );
+
+    ws.send(awc::ws::Message::Binary(encode_delete("d1", 42, 1).into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        unwrap_error(read_next_binary(&mut ws).await).code,
+        "NOT_IN_ROOM"
+    );
+
+    ws.send(awc::ws::Message::Binary(encode_voice_join("v1", 42).into()))
+        .await
+        .unwrap();
+    match read_next_binary(&mut ws).await {
+        server_frame::Payload::VoiceError(err) => {
+            assert_eq!(err.code, "NOT_IN_ROOM");
+            assert_eq!(err.room_id, 42);
+        }
+        other => panic!("expected VoiceError NOT_IN_ROOM, got {other:?}"),
+    }
+
+    handle.stop(true).await;
+}
+
+#[actix_web::test]
+async fn single_ws_joins_multiple_rooms_and_leaves_one_independently() {
+    let ctx = setup_ctx();
+    let room_a = format!("room-a-{}", random::<u64>());
+    let room_b = format!("room-b-{}", random::<u64>());
+    let (addr, handle) = spawn_server!(ctx);
+
+    let (mut ws_alice, room_a_id) = ws_join!(addr, room_a, "alice");
+    ws_alice
+        .send(awc::ws::Message::Binary(encode_join("j-b", &room_b).into()))
+        .await
+        .unwrap();
+    let room_b_id = match read_next_binary(&mut ws_alice).await {
+        server_frame::Payload::Joined(j) => {
+            assert_eq!(j.room_slug, room_b);
+            assert_ne!(j.room_id, room_a_id);
+            j.room_id
+        }
+        other => panic!("expected Joined for room_b, got {other:?}"),
+    };
+    match read_next_binary(&mut ws_alice).await {
+        server_frame::Payload::History(h) => assert_eq!(h.room_id, room_b_id),
+        other => panic!("expected History for room_b, got {other:?}"),
+    }
+
+    let (mut ws_bob, _) = ws_join!(addr, room_a, "bob");
+    let (mut ws_charlie, _) = ws_join!(addr, room_b, "charlie");
+
+    ws_alice
+        .send(awc::ws::Message::Binary(
+            encode_message("m-a", room_a_id, "hi bob").into(),
+        ))
+        .await
+        .unwrap();
+    ws_alice
+        .send(awc::ws::Message::Binary(
+            encode_message("m-b", room_b_id, "hi charlie").into(),
+        ))
+        .await
+        .unwrap();
+
+    let bob_msg = find_binary(&mut ws_bob, 5, |f| {
+        matches!(f, server_frame::Payload::Message(_))
+    })
+    .await
+    .expect("Bob receives room_a message");
+    match bob_msg {
+        server_frame::Payload::Message(m) => {
+            let item = m.item.unwrap();
+            assert_eq!(item.room_id, room_a_id);
+            assert_eq!(item.body, "hi bob");
+        }
+        _ => unreachable!(),
+    }
+
+    let charlie_msg = find_binary(&mut ws_charlie, 5, |f| {
+        matches!(f, server_frame::Payload::Message(_))
+    })
+    .await
+    .expect("Charlie receives room_b message");
+    match charlie_msg {
+        server_frame::Payload::Message(m) => {
+            let item = m.item.unwrap();
+            assert_eq!(item.room_id, room_b_id);
+            assert_eq!(item.body, "hi charlie");
+        }
+        _ => unreachable!(),
+    }
+
+    let _ = read_next_binary(&mut ws_alice).await;
+    let _ = read_next_binary(&mut ws_alice).await;
+
+    ws_alice
+        .send(awc::ws::Message::Binary(
+            encode_leave_room("l-a", room_a_id).into(),
+        ))
+        .await
+        .unwrap();
+    match read_next_binary(&mut ws_alice).await {
+        server_frame::Payload::LeftRoom(left) => {
+            assert_eq!(left.request_id, "l-a");
+            assert_eq!(left.room_id, room_a_id);
+        }
+        other => panic!("expected LeftRoom, got {other:?}"),
+    }
+
+    ws_bob
+        .send(awc::ws::Message::Binary(
+            encode_message("m-a2", room_a_id, "after leave").into(),
+        ))
+        .await
+        .unwrap();
+    let no_msg = actix_web::rt::time::timeout(Duration::from_millis(250), ws_alice.next()).await;
+    assert!(
+        no_msg.is_err(),
+        "Alice should not receive room_a after LeaveRoom"
+    );
+
+    ws_charlie
+        .send(awc::ws::Message::Binary(
+            encode_message("m-b2", room_b_id, "still here").into(),
+        ))
+        .await
+        .unwrap();
+    let alice_b_msg = find_binary(&mut ws_alice, 5, |f| {
+        matches!(f, server_frame::Payload::Message(_))
+    })
+    .await
+    .expect("Alice still receives room_b broadcasts");
+    match alice_b_msg {
+        server_frame::Payload::Message(m) => {
+            let item = m.item.unwrap();
+            assert_eq!(item.room_id, room_b_id);
+            assert_eq!(item.body, "still here");
+        }
+        _ => unreachable!(),
+    }
+
+    handle.stop(true).await;
+}
+
+#[actix_web::test]
+async fn per_user_connection_limit_rejects_excess_tabs_without_blocking_other_users() {
+    use crate::chat::service::MAX_CONNECTIONS_PER_USER;
+
+    let ctx = setup_ctx();
+    let (addr, handle) = spawn_server!(ctx);
+    let alice_cookie = issue_paid_cookie_for_addr(addr, "alice_tabs");
+    let bob_cookie = issue_paid_cookie_for_addr(addr, "bob_tabs");
+
+    let mut alice_tabs = Vec::new();
+    for _ in 0..MAX_CONNECTIONS_PER_USER {
+        let (_resp, ws) = awc::Client::new()
+            .ws(format!("ws://{}/ws/chat", addr))
+            .set_header("Origin", "http://localhost:8080")
+            .set_header("Cookie", alice_cookie.clone())
+            .connect()
+            .await
+            .unwrap();
+        alice_tabs.push(ws);
+    }
+
+    let (_resp, mut extra_ws) = awc::Client::new()
+        .ws(format!("ws://{}/ws/chat", addr))
+        .set_header("Origin", "http://localhost:8080")
+        .set_header("Cookie", alice_cookie)
+        .connect()
+        .await
+        .unwrap();
+    let err = unwrap_error(read_next_binary(&mut extra_ws).await);
+    assert_eq!(err.code, "CONNECTION_LIMIT_EXCEEDED");
+
+    let (_resp, mut bob_ws) = awc::Client::new()
+        .ws(format!("ws://{}/ws/chat", addr))
+        .set_header("Origin", "http://localhost:8080")
+        .set_header("Cookie", bob_cookie)
+        .connect()
+        .await
+        .unwrap();
+    bob_ws
+        .send(awc::ws::Message::Binary(encode_ping("bob-ok").into()))
+        .await
+        .unwrap();
+    let no_err = actix_web::rt::time::timeout(Duration::from_millis(200), bob_ws.next()).await;
+    assert!(no_err.is_err(), "Bob should not receive an error");
+
+    drop(alice_tabs);
+    handle.stop(true).await;
+}
+
+#[actix_web::test]
 async fn session_revocation_and_access_expiry_revoke_broadcasts_and_close_socket() {
     let ctx = setup_ctx();
-    let room_id = format!("room-{}", random::<u64>());
+    let room_slug = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx.clone());
 
-    let mut ws_alice = ws_join!(addr, room_id, "alice");
-    let mut ws_bob = ws_join!(addr, room_id, "bob");
-    let mut ws_charlie = ws_join!(addr, room_id, "charlie");
+    let (mut ws_alice, room_id) = ws_join!(addr, room_slug, "alice");
+    let (mut ws_bob, _) = ws_join!(addr, room_slug, "bob");
+    let (mut ws_charlie, _) = ws_join!(addr, room_slug, "charlie");
 
-    // 1. Valid ClientPing from Alice succeeds without error
     ws_alice
         .send(awc::ws::Message::Binary(encode_ping("p-ok").into()))
         .await
         .unwrap();
 
-    // 2. Revoke Bob's session in SQLite while Bob's WebSocket is open and joined
-    let wallet_bob = wallet_for_label("bob");
+    let wallet_bob = wallet_for_addr(addr, "bob");
     {
         let conn = ctx.pool.get().unwrap();
         conn.execute(
@@ -801,8 +995,7 @@ async fn session_revocation_and_access_expiry_revoke_broadcasts_and_close_socket
         .unwrap();
     }
 
-    // 3. Expire Charlie's paid access in SQLite while Charlie's WebSocket is open and joined
-    let wallet_charlie = wallet_for_label("charlie");
+    let wallet_charlie = wallet_for_addr(addr, "charlie");
     {
         let conn = ctx.pool.get().unwrap();
         let past_ts = chrono::Utc::now().timestamp() - 5;
@@ -817,11 +1010,9 @@ async fn session_revocation_and_access_expiry_revoke_broadcasts_and_close_socket
         .unwrap();
     }
 
-    // 4. Alice sends a room message -> Bob and Charlie must NOT receive the message;
-    // instead they receive UNAUTHORIZED / PAYMENT_REQUIRED and their sockets are closed!
     ws_alice
         .send(awc::ws::Message::Binary(
-            encode_message("m-live", "only active members see this").into(),
+            encode_message("m-live", room_id, "only active members see this").into(),
         ))
         .await
         .unwrap();
@@ -843,20 +1034,20 @@ async fn session_revocation_and_access_expiry_revoke_broadcasts_and_close_socket
     let bob_next = actix_web::rt::time::timeout(Duration::from_secs(1), ws_bob.next())
         .await
         .expect("bob close frame should arrive");
-    assert!(
-        matches!(bob_next, Some(Ok(awc::ws::Frame::Close(_))) | None),
-        "expected Bob's socket to be closed by server, got {bob_next:?}"
-    );
+    assert!(matches!(
+        bob_next,
+        Some(Ok(awc::ws::Frame::Close(_))) | None
+    ));
 
     let charlie_err = unwrap_error(read_next_binary(&mut ws_charlie).await);
     assert_eq!(charlie_err.code, "PAYMENT_REQUIRED");
     let charlie_next = actix_web::rt::time::timeout(Duration::from_secs(1), ws_charlie.next())
         .await
         .expect("charlie close frame should arrive");
-    assert!(
-        matches!(charlie_next, Some(Ok(awc::ws::Frame::Close(_))) | None),
-        "expected Charlie's socket to be closed by server, got {charlie_next:?}"
-    );
+    assert!(matches!(
+        charlie_next,
+        Some(Ok(awc::ws::Frame::Close(_))) | None
+    ));
 
     handle.stop(true).await;
 }

@@ -57,7 +57,7 @@ test('startUpload rejects empty and oversized files with UPLOAD_ERROR', () => {
 
     const emptyEvents: UploadEvent[] = [];
     const emptyFile = new ctx.File([], 'empty.txt', { type: 'text/plain' });
-    const obsEmpty = startUpload(ctx, socket, 'req-empty', 1, emptyFile);
+    const obsEmpty = startUpload(ctx, socket, 'req-empty', 7, 1, emptyFile);
     obsEmpty(bindArg((e: UploadEvent) => emptyEvents.push(e), on));
 
     const sentFrames: ClientFramePayload[] = [];
@@ -68,7 +68,7 @@ test('startUpload rejects empty and oversized files with UPLOAD_ERROR', () => {
         size: MAX_UPLOAD_SIZE + 1,
         type: 'application/octet-stream',
     } as File;
-    startUpload(ctx, socket, 'req-huge', 1, hugeFile);
+    startUpload(ctx, socket, 'req-huge', 7, 1, hugeFile);
     assert.equal(sentFrames.length, 0);
 });
 
@@ -104,7 +104,7 @@ test('startUpload full flow: UPLOAD_START -> UPLOAD_READY -> chunks -> UPLOAD_EN
         type: 'application/octet-stream',
     });
 
-    const uploadObs = startUpload(ctx, socket, 'up-1', 99, file);
+    const uploadObs = startUpload(ctx, socket, 'up-1', 7, 99, file);
     const events: UploadEvent[] = [];
     uploadObs(bindArg((e: UploadEvent) => events.push(e), on));
 
@@ -119,6 +119,7 @@ test('startUpload full flow: UPLOAD_START -> UPLOAD_READY -> chunks -> UPLOAD_EN
         'hello.bin',
         4,
         'application/octet-stream',
+        7,
     ]);
 
     // Server responds with UPLOAD_READY (uploadId = 7)
@@ -138,7 +139,7 @@ test('startUpload full flow: UPLOAD_START -> UPLOAD_READY -> chunks -> UPLOAD_EN
     trigger(
         [
             SERVER_FRAME_UPLOAD_DONE,
-            ['up-1', 501, 'hello.bin', 4, 'application/octet-stream', 99],
+            ['up-1', 501, 'hello.bin', 4, 'application/octet-stream', 99, 7],
         ],
         incoming
     );
@@ -159,7 +160,7 @@ test('startUpload handles server error response', () => {
     const ctx = createTestWindow();
 
     const file = new ctx.File(['abc'], 'a.txt', { type: 'text/plain' });
-    const uploadObs = startUpload(ctx, socket, 'up-err', 10, file);
+    const uploadObs = startUpload(ctx, socket, 'up-err', 7, 10, file);
     const events: UploadEvent[] = [];
     uploadObs(bindArg((e: UploadEvent) => events.push(e), on));
 
@@ -182,7 +183,7 @@ test('startDownload reassembles out-of-order chunks into Blob on DOWNLOAD_END', 
     const sentFrames: ClientFramePayload[] = [];
     outgoing(bindArg((f: ClientFramePayload) => sentFrames.push(f), on));
 
-    const downloadObs = startDownload(ctx, socket, 'dl-1', 77);
+    const downloadObs = startDownload(ctx, socket, 'dl-1', 7, 77);
     const events: DownloadEvent[] = [];
     downloadObs(bindArg((e: DownloadEvent) => events.push(e), on));
 
@@ -191,7 +192,11 @@ test('startDownload reassembles out-of-order chunks into Blob on DOWNLOAD_END', 
         sentFrames[0][CLIENT_FRAME_PAYLOAD_VARIANT],
         CLIENT_FRAME_DOWNLOAD_REQUEST
     );
-    assert.deepEqual(sentFrames[0][CLIENT_FRAME_PAYLOAD_VALUE], ['dl-1', 77]);
+    assert.deepEqual(sentFrames[0][CLIENT_FRAME_PAYLOAD_VALUE], [
+        'dl-1',
+        77,
+        7,
+    ]);
 
     // Start with 2 expected chunks
     trigger(

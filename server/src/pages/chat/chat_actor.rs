@@ -2,17 +2,21 @@ use actix::{Actor, ActorContext, Addr, AsyncContext, Handler, Message, StreamHan
 use actix_web::web;
 use actix_web_actors::ws;
 use log::{info, warn};
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use crate::app::AppCtx;
 use crate::attachments::service::UploadSessionState;
-use crate::chat::service::{self as chat_service, ChatSessionState, RoomRegistry};
+use crate::chat::service::{
+    self as chat_service, ChatSessionState, ConnectionLimitError, UserConnectionRegistry,
+};
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub(crate) static CHAT_ROOMS: LazyLock<RoomRegistry<ChatWs>> = LazyLock::new(RoomRegistry::new);
+pub(crate) static CHAT_ROOMS: LazyLock<UserConnectionRegistry<ChatWs>> =
+    LazyLock::new(UserConnectionRegistry::new);
 
 #[derive(Message)]
 #[rtype(result = "()")]
@@ -28,18 +32,25 @@ pub(crate) struct PushBinary(pub(crate) Vec<u8>);
 
 pub(crate) struct ChatWs {
     pub(crate) app_ctx: web::Data<AppCtx>,
-    pub(crate) room_id: String,
     pub(crate) sender_id: String,
     pub(crate) session_token: String,
     pub(crate) session: ChatSessionState,
+    pub(crate) joined_rooms: HashSet<i64>,
+    pub(crate) join_seq: u64,
+    pub(crate) left_room_seq: HashMap<i64, u64>,
     pub(crate) is_registered: bool,
     pub(crate) uploads: UploadSessionState,
     pub(crate) hb: Instant,
 }
 
-// ── Room helpers ──────────────────────────────────────────────────────────────
+// ── Room & user helpers ───────────────────────────────────────────────────────
 
 impl ChatWs {
+    pub(crate) fn next_join_seq(&mut self) -> u64 {
+        self.join_seq += 1;
+        self.join_seq
+    }
+
     pub(crate) fn verify_session_and_access(
         &self,
         conn: &rusqlite::Connection,
@@ -66,6 +77,7 @@ impl ChatWs {
 
     pub(crate) fn verify_active_token(
         &mut self,
+        room_id: Option<i64>,
         request_id: Option<&str>,
         ctx: &mut ws::WebsocketContext<Self>,
     ) -> bool {
@@ -75,13 +87,13 @@ impl ChatWs {
             Err(err) => {
                 warn!(
                     "event=chat_error room_id={} sender_id={} code=INTERNAL request_id={} error={:?}",
-                    self.room_id,
+                    room_id.unwrap_or(0),
                     self.sender_id,
                     request_id.unwrap_or("null"),
                     err
                 );
                 Self::send_error(
-                    &self.room_id,
+                    room_id,
                     &self.sender_id,
                     ctx,
                     request_id,
@@ -94,14 +106,7 @@ impl ChatWs {
 
         if let Err((code, message)) = self.verify_session_and_access(&conn, now_unix) {
             drop(conn);
-            Self::send_error(
-                &self.room_id,
-                &self.sender_id,
-                ctx,
-                request_id,
-                code,
-                message,
-            );
+            Self::send_error(room_id, &self.sender_id, ctx, request_id, code, message);
             if code == "UNAUTHORIZED" || code == "PAYMENT_REQUIRED" {
                 self.close_for_revoked_access(code, ctx);
             }
@@ -115,7 +120,8 @@ impl ChatWs {
         code: &'static str,
         ctx: &mut ws::WebsocketContext<Self>,
     ) {
-        Self::remove_connection(&self.room_id, &ctx.address());
+        Self::remove_connection(&self.sender_id, &self.joined_rooms, &ctx.address());
+        self.joined_rooms.clear();
         self.is_registered = false;
         self.do_voice_leave();
         ctx.close(Some(ws::CloseReason {
@@ -130,35 +136,47 @@ impl ChatWs {
         request_id: Option<String>,
         ctx: &mut ws::WebsocketContext<Self>,
     ) {
-        if self.verify_active_token(request_id.as_deref(), ctx) {
+        if self.verify_active_token(None, request_id.as_deref(), ctx) {
             self.hb = Instant::now();
         }
     }
 
-    pub(crate) fn require_joined_member(
+    pub(crate) fn require_joined_room(
         &mut self,
+        room_id: i64,
         request_id: Option<&str>,
         ctx: &mut ws::WebsocketContext<Self>,
     ) -> Option<String> {
         let Some(sender_name) = self.session.sender_name() else {
             Self::send_error(
-                &self.room_id,
+                Some(room_id),
                 &self.sender_id,
                 ctx,
                 request_id,
-                "VALIDATION_ERROR",
+                "NOT_IN_ROOM",
                 "Join the room before performing this action.",
             );
             return None;
         };
-        if !self.verify_active_token(request_id, ctx) {
+        if room_id <= 0 || !self.joined_rooms.contains(&room_id) {
+            Self::send_error(
+                Some(room_id),
+                &self.sender_id,
+                ctx,
+                request_id,
+                "NOT_IN_ROOM",
+                "Join the room before performing this action.",
+            );
+            return None;
+        }
+        if !self.verify_active_token(Some(room_id), request_id, ctx) {
             return None;
         }
         Some(sender_name)
     }
 
     pub(crate) fn send_error(
-        room_id: &str,
+        room_id: Option<i64>,
         sender_id: &str,
         ctx: &mut ws::WebsocketContext<Self>,
         request_id: Option<&str>,
@@ -167,7 +185,7 @@ impl ChatWs {
     ) {
         warn!(
             "event=chat_error room_id={} sender_id={} code={} request_id={}",
-            room_id,
+            room_id.unwrap_or(0),
             sender_id,
             code,
             request_id.unwrap_or("null"),
@@ -175,20 +193,48 @@ impl ChatWs {
         ctx.binary(chat_service::error_payload(request_id, code, message));
     }
 
-    pub(crate) fn register_connection(addr: Addr<Self>) -> bool {
-        CHAT_ROOMS.try_register_connection(addr, chat_service::MAX_OPEN_CONNECTIONS)
+    pub(crate) fn register_connection(
+        wallet: &str,
+        addr: Addr<Self>,
+    ) -> Result<(), ConnectionLimitError> {
+        CHAT_ROOMS.try_register_connection(
+            wallet,
+            addr,
+            chat_service::MAX_CONNECTIONS_PER_USER,
+            chat_service::MAX_OPEN_CONNECTIONS,
+        )
     }
 
-    pub(crate) fn register_room_member(room_id: &str, addr: Addr<Self>) {
+    pub(crate) fn register_room_member(room_id: i64, addr: Addr<Self>) {
         CHAT_ROOMS.register_room_member(room_id, addr);
     }
 
-    pub(crate) fn remove_connection(room_id: &str, addr: &Addr<Self>) {
-        CHAT_ROOMS.remove_connection(room_id, addr);
+    pub(crate) fn remove_room_member(room_id: i64, addr: &Addr<Self>) {
+        CHAT_ROOMS.remove_room_member(room_id, addr);
     }
 
-    pub(crate) fn broadcast_to_room(room_id: &str, payload: Vec<u8>) {
+    pub(crate) fn remove_connection(wallet: &str, joined_rooms: &HashSet<i64>, addr: &Addr<Self>) {
+        CHAT_ROOMS.remove_connection(wallet, joined_rooms.iter().copied(), addr);
+    }
+
+    pub(crate) fn broadcast_to_room(room_id: i64, payload: Vec<u8>) {
         let recipients: Vec<Addr<Self>> = CHAT_ROOMS.connected_recipients(room_id);
+        for addr in recipients {
+            addr.do_send(BroadcastEvent(payload.clone()));
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn send_to_user(wallet: &str, payload: Vec<u8>) {
+        let recipients: Vec<Addr<Self>> = CHAT_ROOMS.user_connections(wallet);
+        for addr in recipients {
+            addr.do_send(BroadcastEvent(payload.clone()));
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn send_to_other_tabs(wallet: &str, except: &Addr<Self>, payload: Vec<u8>) {
+        let recipients: Vec<Addr<Self>> = CHAT_ROOMS.other_user_connections(wallet, except);
         for addr in recipients {
             addr.do_send(BroadcastEvent(payload.clone()));
         }
@@ -198,10 +244,11 @@ impl ChatWs {
         ctx.run_interval(HEARTBEAT_INTERVAL, |act, ctx| {
             if Instant::now().duration_since(act.hb) > CLIENT_TIMEOUT {
                 info!(
-                    "event=chat_timeout room_id={} sender_id={} reason=heartbeat_failed",
-                    act.room_id, act.sender_id
+                    "event=chat_timeout sender_id={} reason=heartbeat_failed",
+                    act.sender_id
                 );
-                Self::remove_connection(&act.room_id, &ctx.address());
+                Self::remove_connection(&act.sender_id, &act.joined_rooms, &ctx.address());
+                act.joined_rooms.clear();
                 act.is_registered = false;
                 act.do_voice_leave();
                 ctx.close(Some(ws::CloseReason {
@@ -211,7 +258,7 @@ impl ChatWs {
                 ctx.stop();
                 return;
             }
-            let _ = act.verify_active_token(None, ctx);
+            let _ = act.verify_active_token(None, None, ctx);
         });
     }
 }
@@ -224,33 +271,43 @@ impl Actor for ChatWs {
     fn started(&mut self, ctx: &mut Self::Context) {
         self.hb = Instant::now();
         self.start_heartbeat(ctx);
-        if Self::register_connection(ctx.address()) {
-            self.is_registered = true;
-            info!(
-                "event=chat_connect room_id={} sender_id={}",
-                self.room_id, self.sender_id
-            );
-            return;
+        match Self::register_connection(&self.sender_id, ctx.address()) {
+            Ok(()) => {
+                self.is_registered = true;
+                info!("event=chat_connect sender_id={}", self.sender_id);
+            }
+            Err(err) => {
+                let message = match err {
+                    ConnectionLimitError::UserLimitExceeded => {
+                        "Too many open connections for this account. Close another tab and try again."
+                    }
+                    ConnectionLimitError::GlobalLimitExceeded => {
+                        "Too many open chat connections. Try again later."
+                    }
+                };
+                warn!(
+                    "event=chat_error room_id=0 sender_id={} code=CONNECTION_LIMIT_EXCEEDED reason={:?} request_id=null",
+                    self.sender_id, err
+                );
+                ctx.binary(chat_service::error_payload(
+                    None,
+                    "CONNECTION_LIMIT_EXCEEDED",
+                    message,
+                ));
+                ctx.close(Some(ws::CloseReason {
+                    code: ws::CloseCode::Policy,
+                    description: Some("CONNECTION_LIMIT_EXCEEDED".to_string()),
+                }));
+                ctx.stop();
+            }
         }
-        warn!(
-            "event=chat_error room_id={} sender_id={} code=CONNECTION_LIMIT_EXCEEDED request_id=null",
-            self.room_id, self.sender_id
-        );
-        ctx.binary(chat_service::error_payload(
-            None,
-            "CONNECTION_LIMIT_EXCEEDED",
-            "Too many open chat connections. Try again later.",
-        ));
-        ctx.close(Some(ws::CloseReason {
-            code: ws::CloseCode::Policy,
-            description: Some("CONNECTION_LIMIT_EXCEEDED".to_string()),
-        }));
     }
 
     fn stopped(&mut self, ctx: &mut Self::Context) {
         if self.is_registered {
-            Self::remove_connection(&self.room_id, &ctx.address());
+            Self::remove_connection(&self.sender_id, &self.joined_rooms, &ctx.address());
         }
+        self.joined_rooms.clear();
         // Implicit voice leave on disconnect — broadcasts updated voice state to room.
         self.do_voice_leave();
         for upload_id in self.uploads.pending_upload_ids() {
@@ -259,10 +316,7 @@ impl Actor for ChatWs {
                 upload_id, self.sender_id,
             );
         }
-        info!(
-            "event=chat_disconnect room_id={} sender_id={}",
-            self.room_id, self.sender_id
-        );
+        info!("event=chat_disconnect sender_id={}", self.sender_id);
     }
 }
 
@@ -278,7 +332,7 @@ impl Handler<PushEvent> for ChatWs {
 impl Handler<BroadcastEvent> for ChatWs {
     type Result = ();
     fn handle(&mut self, msg: BroadcastEvent, ctx: &mut Self::Context) -> Self::Result {
-        if !self.verify_active_token(None, ctx) {
+        if !self.verify_active_token(None, None, ctx) {
             return;
         }
         ctx.binary(msg.0);
@@ -298,6 +352,9 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for ChatWs {
     fn handle(&mut self, msg: Result<ws::Message, ws::ProtocolError>, ctx: &mut Self::Context) {
         match msg {
             Ok(ws::Message::Binary(bytes)) => {
+                if !self.is_registered {
+                    return;
+                }
                 self.on_binary(&bytes, ctx);
             }
             Ok(ws::Message::Close(reason)) => {
@@ -306,7 +363,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for ChatWs {
             }
             Err(ws::ProtocolError::Overflow) => {
                 Self::send_error(
-                    &self.room_id,
+                    None,
                     &self.sender_id,
                     ctx,
                     None,

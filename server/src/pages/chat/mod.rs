@@ -149,11 +149,10 @@ pub async fn chat_room_page_handler(
     utils::render(req, "chat.html", &ctx).await
 }
 
-#[get("/ws/chat/{room_id}")]
+#[get("/ws/chat")]
 pub async fn chat_ws_page_handler(
     req: HttpRequest,
     stream: web::Payload,
-    room_id: web::Path<String>,
 ) -> Result<HttpResponse, Error> {
     let origin = req
         .headers()
@@ -161,15 +160,13 @@ pub async fn chat_ws_page_handler(
         .and_then(|value| value.to_str().ok());
     let Some(origin) = origin else {
         warn!(
-            "event=chat_error room_id={} sender_id=null code=FORBIDDEN_ORIGIN request_id=null error=missing_origin",
-            room_id.as_str()
+            "event=chat_error room_slug=none sender_id=null code=FORBIDDEN_ORIGIN request_id=null error=missing_origin"
         );
         return Err(actix_web::error::ErrorForbidden("Origin is required."));
     };
     if !chat_service::is_allowed_origin(origin) {
         warn!(
-            "event=chat_error room_id={} sender_id=null code=FORBIDDEN_ORIGIN request_id=null error=origin_not_allowed origin={}",
-            room_id.as_str(),
+            "event=chat_error room_slug=none sender_id=null code=FORBIDDEN_ORIGIN request_id=null error=origin_not_allowed origin={}",
             origin
         );
         return Err(actix_web::error::ErrorForbidden("Origin is not allowed."));
@@ -178,11 +175,9 @@ pub async fn chat_ws_page_handler(
         .app_data::<web::Data<AppCtx>>()
         .cloned()
         .ok_or_else(|| actix_web::error::ErrorInternalServerError("app context is missing"))?;
-    let room_id = room_id.into_inner();
     let Some(session_token) = crate::pages::auth::extract_session_token(&req) else {
         warn!(
-            "event=chat_error room_id={} sender_id=null code=UNAUTHORIZED request_id=null error=missing_session_token",
-            &room_id
+            "event=chat_error room_slug=none sender_id=null code=UNAUTHORIZED request_id=null error=missing_session_token"
         );
         return Err(actix_web::error::ErrorUnauthorized(
             "Valid session cookie is required.",
@@ -191,8 +186,8 @@ pub async fn chat_ws_page_handler(
 
     let conn = app_ctx.pool.get().map_err(|err| {
         warn!(
-            "event=chat_error room_id={} sender_id=null code=INTERNAL request_id=null error={:?}",
-            &room_id, err
+            "event=chat_error room_slug=none sender_id=null code=INTERNAL request_id=null error={:?}",
+            err
         );
         actix_web::error::ErrorInternalServerError("Database connection pool unavailable.")
     })?;
@@ -203,8 +198,7 @@ pub async fn chat_ws_page_handler(
         Ok(Some(wallet)) => wallet,
         Ok(None) => {
             warn!(
-                "event=chat_error room_id={} sender_id=null code=UNAUTHORIZED request_id=null error=invalid_or_expired_session",
-                &room_id
+                "event=chat_error room_slug=none sender_id=null code=UNAUTHORIZED request_id=null error=invalid_or_expired_session"
             );
             return Err(actix_web::error::ErrorUnauthorized(
                 "Session is invalid or expired.",
@@ -212,8 +206,7 @@ pub async fn chat_ws_page_handler(
         }
         Err(err) => {
             warn!(
-                "event=chat_error room_id={} sender_id=null code={} request_id=null error={:?}",
-                &room_id,
+                "event=chat_error room_slug=none sender_id=null code={} request_id=null error={:?}",
                 err.code(),
                 err
             );
@@ -227,8 +220,7 @@ pub async fn chat_ws_page_handler(
         Ok(profile) => profile,
         Err(err) => {
             warn!(
-                "event=chat_error room_id={} sender_id={} code={} request_id=null error={:?}",
-                &room_id,
+                "event=chat_error room_slug=none sender_id={} code={} request_id=null error={:?}",
                 &sender_id,
                 err.code(),
                 err
@@ -242,8 +234,8 @@ pub async fn chat_ws_page_handler(
 
     if !profile.has_active_access {
         warn!(
-            "event=chat_error room_id={} sender_id={} code=PAYMENT_REQUIRED request_id=null error=paid_access_required",
-            &room_id, &sender_id
+            "event=chat_error room_slug=none sender_id={} code=PAYMENT_REQUIRED request_id=null error=paid_access_required",
+            &sender_id
         );
         return Err(actix_web::error::ErrorForbidden(
             "Active paid access is required.",
@@ -253,10 +245,12 @@ pub async fn chat_ws_page_handler(
     ws::WsResponseBuilder::new(
         ChatWs {
             app_ctx,
-            room_id,
             sender_id,
             session_token,
             session: ChatSessionState::new(),
+            joined_rooms: std::collections::HashSet::new(),
+            join_seq: 0,
+            left_room_seq: std::collections::HashMap::new(),
             is_registered: false,
             uploads: UploadSessionState::new(),
             hb: std::time::Instant::now(),

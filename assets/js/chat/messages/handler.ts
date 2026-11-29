@@ -11,6 +11,7 @@ import type { BaseChatSocket } from '../protocol/incoming';
 import type { ServerFramePayload } from '@month/gen/chat';
 import {
     CHAT_ITEM_ID,
+    CHAT_ITEM_ROOM_ID,
     CHAT_ITEM_SENDER_ID,
     CHAT_ITEM_SENDER_NAME,
     CHAT_ITEM_BODY,
@@ -50,7 +51,8 @@ export const renderMessage = (
     socket: BaseChatSocket,
     list: HTMLUListElement,
     item: ChatItem,
-    selfSenderId: string | null
+    selfSenderId: string | null,
+    roomId: number = item[CHAT_ITEM_ROOM_ID]
 ): void => {
     const attachments = item[CHAT_ITEM_ATTACHMENTS] ?? [];
     const senderId = item[CHAT_ITEM_SENDER_ID];
@@ -70,7 +72,9 @@ export const renderMessage = (
 
     if (attachments.length > 0) {
         const ulEl = msgRefs[MESSAGE_REF_ATTACHMENTS];
-        attachments.forEach((a) => renderAttachment(ctx, socket, ulEl, a));
+        attachments.forEach((a) =>
+            renderAttachment(ctx, socket, ulEl, a, roomId)
+        );
     }
 
     list.scrollTop = list.scrollHeight;

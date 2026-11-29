@@ -18,8 +18,9 @@ import {
     CLIENT_FRAME_PING,
     CLIENT_FRAME_PAYLOAD_VARIANT,
     CLIENT_FRAME_PAYLOAD_VALUE,
-    CLIENT_JOIN_NICKNAME,
+    CLIENT_JOIN_ROOM_SLUG,
     CLIENT_MESSAGE_BODY,
+    CLIENT_MESSAGE_ROOM_ID,
     encodeAuthSession,
     SERVER_FRAME_JOINED,
     SERVER_FRAME_ERROR,
@@ -46,6 +47,7 @@ import {
     CHAT_UI_STATE_JOIN_IN_FLIGHT,
     CHAT_UI_STATE_MESSAGE,
     CHAT_UI_STATE_PENDING_TX_HASH,
+    CHAT_UI_STATE_ROOM_ID,
     CHAT_UI_STATE_STATUS,
     CHAT_UI_STATE_ERROR,
     CHAT_UI_STATE_VOICE_IN_CALL,
@@ -101,7 +103,10 @@ const fixture = (
         nickname,
         walletAddress,
         hasActiveAccess,
-        accessUntil
+        accessUntil,
+        '',
+        'test-room',
+        7
     );
     const outgoing = observer<ClientFramePayload>();
     const events = observer<ChatUiEvent>();
@@ -163,8 +168,8 @@ test('tryAutoJoin automatically emits CLIENT_FRAME_JOIN when online with active 
     assert.equal(sent.length, 1);
     assert.equal(sent[0]?.[CLIENT_FRAME_PAYLOAD_VARIANT], CLIENT_FRAME_JOIN);
     assert.equal(
-        sent[0]?.[CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_JOIN_NICKNAME],
-        'alice'
+        sent[0]?.[CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_JOIN_ROOM_SLUG],
+        'test-room'
     );
     assert.equal(state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_GET](), true);
 
@@ -198,6 +203,10 @@ test('composer events update signals, send on Enter, and emit file selections', 
     assert.equal(
         sent[0][CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_MESSAGE_BODY],
         'hello'
+    );
+    assert.equal(
+        sent[0][CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_MESSAGE_ROOM_ID],
+        7
     );
     assert.equal(state[CHAT_UI_STATE_MESSAGE][SIGNAL_GET](), '');
     assert.equal(textarea.value, '');
@@ -342,7 +351,7 @@ test('WebSocket lifecycle and server join errors drive the signal-bound UI', () 
         }
     );
     assert.ok(state);
-    assert.equal(ws.url, 'ws://localhost/ws/chat/test-room');
+    assert.equal(ws.url, 'ws://localhost/ws/chat');
     assert.equal(findEl(root, 'strong').textContent, 'connecting');
     ws.onopen();
     assert.equal(findEl(root, 'strong').textContent, 'online');
@@ -350,7 +359,18 @@ test('WebSocket lifecycle and server join errors drive the signal-bound UI', () 
     trigger([SERVER_FRAME_ERROR, ['', 'INVALID', 'Try again']], incoming);
     assert.equal(state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_GET](), false);
     assert.equal(findEl(root, 'p').textContent, 'Try again');
-    trigger([SERVER_FRAME_JOINED, ['join-1', 'sender-1', 'alice']], incoming);
+    // Joined for a different room is ignored by this room view
+    trigger(
+        [SERVER_FRAME_JOINED, ['join-other', 'sender-1', 'alice', 'other', 99]],
+        incoming
+    );
+    assert.equal(state[CHAT_UI_STATE_IS_JOINED][SIGNAL_GET](), false);
+    assert.equal(state[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET](), 0);
+    trigger(
+        [SERVER_FRAME_JOINED, ['join-1', 'sender-1', 'alice', 'test-room', 42]],
+        incoming
+    );
+    assert.equal(state[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET](), 42);
     assert.equal(
         findEl<HTMLTextAreaElement>(root, 'textarea').closest('form')!
             .parentElement!.hidden,

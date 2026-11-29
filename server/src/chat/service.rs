@@ -11,61 +11,113 @@ use super::error::{ChatError, ChatResult};
 use crate::app::AppCtx;
 use crate::generated::chat::{
     AttachmentItem, ChatItem, ClientFrame, DownloadChunk, ServerDeleted, ServerDownloadEnd,
-    ServerDownloadStart, ServerError, ServerFrame, ServerHistory, ServerJoined, ServerMessage,
-    ServerUploadDone, ServerUploadReady, client_frame, server_frame,
+    ServerDownloadStart, ServerError, ServerFrame, ServerHistory, ServerJoined, ServerLeftRoom,
+    ServerMessage, ServerUploadDone, ServerUploadReady, client_frame, server_frame,
 };
 
 pub const MAX_MESSAGE_LEN: usize = 200;
 pub const MAX_NICKNAME_LEN: usize = 32;
+pub const MAX_ROOM_SLUG_LEN: usize = 64;
 pub const HISTORY_LIMIT: usize = 50;
 pub const WS_MAX_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_MESSAGES_STORAGE_BYTES: usize = 100 * 1024 * 1024;
 pub const MAX_ROOMS_STORAGE_BYTES: usize = 1024 * 1024;
 pub const WS_FRAME_MAX_BYTES: usize = 64 * 1024;
+pub const MAX_CONNECTIONS_PER_USER: usize = 8;
 pub const MAX_OPEN_CONNECTIONS: usize = 100;
 pub const RATE_LIMIT_MAX_MESSAGES: usize = 5;
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
 
-struct RegistryState<A: Actor> {
-    open_connections: Vec<Addr<A>>,
-    rooms: HashMap<String, Vec<Addr<A>>>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionLimitError {
+    UserLimitExceeded,
+    GlobalLimitExceeded,
 }
 
-pub struct RoomRegistry<A: Actor> {
+pub fn validate_room_slug(raw: &str) -> ChatResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_ROOM_SLUG_LEN
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(ChatError::validation(
+            "Room slug must be 1 to 64 ASCII letters, digits, hyphens, or underscores.",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+struct RegistryState<A: Actor> {
+    users: HashMap<String, Vec<Addr<A>>>,
+    rooms: HashMap<i64, Vec<Addr<A>>>,
+}
+
+pub struct UserConnectionRegistry<A: Actor> {
     state: Arc<RwLock<RegistryState<A>>>,
 }
 
-impl<A: Actor> RoomRegistry<A> {
+impl<A: Actor> UserConnectionRegistry<A> {
     pub fn new() -> Self {
         Self {
             state: Arc::new(RwLock::new(RegistryState {
-                open_connections: Vec::new(),
+                users: HashMap::new(),
                 rooms: HashMap::new(),
             })),
         }
     }
 
-    pub fn try_register_connection(&self, addr: Addr<A>, max_connections: usize) -> bool {
-        let mut state = self
-            .state
-            .write()
-            .expect("chat rooms lock should be available");
-        state.open_connections.retain(Addr::connected);
+    fn prune_disconnected(state: &mut RegistryState<A>) {
+        for conns in state.users.values_mut() {
+            conns.retain(Addr::connected);
+        }
+        state.users.retain(|_, conns| !conns.is_empty());
+
         for members in state.rooms.values_mut() {
             members.retain(Addr::connected);
         }
         state.rooms.retain(|_, members| !members.is_empty());
-
-        if state.open_connections.len() >= max_connections {
-            return false;
-        }
-        if !state.open_connections.contains(&addr) {
-            state.open_connections.push(addr);
-        }
-        true
     }
 
-    pub fn register_room_member(&self, room_id: &str, addr: Addr<A>) {
+    pub fn try_register_connection(
+        &self,
+        wallet: &str,
+        addr: Addr<A>,
+        max_per_user: usize,
+        max_total: usize,
+    ) -> Result<(), ConnectionLimitError> {
+        let mut state = self
+            .state
+            .write()
+            .expect("chat rooms lock should be available");
+        Self::prune_disconnected(&mut state);
+
+        if let Some(existing) = state.users.get(wallet) {
+            if existing.contains(&addr) {
+                return Ok(());
+            }
+            if existing.len() >= max_per_user {
+                return Err(ConnectionLimitError::UserLimitExceeded);
+            }
+        } else if max_per_user == 0 {
+            return Err(ConnectionLimitError::UserLimitExceeded);
+        }
+
+        let total_open: usize = state.users.values().map(Vec::len).sum();
+        if total_open >= max_total {
+            return Err(ConnectionLimitError::GlobalLimitExceeded);
+        }
+
+        state
+            .users
+            .entry(wallet.to_string())
+            .or_default()
+            .push(addr);
+        Ok(())
+    }
+
+    pub fn register_room_member(&self, room_id: i64, addr: Addr<A>) {
         if !addr.connected() {
             return;
         }
@@ -73,53 +125,129 @@ impl<A: Actor> RoomRegistry<A> {
             .state
             .write()
             .expect("chat rooms lock should be available");
-        let room = state.rooms.entry(room_id.to_string()).or_default();
+        let room = state.rooms.entry(room_id).or_default();
         room.retain(Addr::connected);
         if !room.contains(&addr) {
             room.push(addr);
         }
     }
 
-    pub fn remove_connection(&self, room_id: &str, addr: &Addr<A>) {
+    pub fn remove_room_member(&self, room_id: i64, addr: &Addr<A>) {
         let mut state = self
             .state
             .write()
             .expect("chat rooms lock should be available");
-        state
-            .open_connections
-            .retain(|a| a != addr && a.connected());
-        if let Some(addresses) = state.rooms.get_mut(room_id) {
+        if let Some(addresses) = state.rooms.get_mut(&room_id) {
             addresses.retain(|a| a != addr && a.connected());
             if addresses.is_empty() {
-                state.rooms.remove(room_id);
+                state.rooms.remove(&room_id);
             }
         }
     }
 
-    pub fn cleanup_room(&self, room_id: &str) {
+    pub fn remove_connection(
+        &self,
+        wallet: &str,
+        joined_rooms: impl IntoIterator<Item = i64>,
+        addr: &Addr<A>,
+    ) {
         let mut state = self
             .state
             .write()
             .expect("chat rooms lock should be available");
-        state.open_connections.retain(Addr::connected);
-        if let Some(addresses) = state.rooms.get_mut(room_id) {
+        if let Some(conns) = state.users.get_mut(wallet) {
+            conns.retain(|a| a != addr && a.connected());
+            if conns.is_empty() {
+                state.users.remove(wallet);
+            }
+        }
+        for room_id in joined_rooms {
+            if let Some(addresses) = state.rooms.get_mut(&room_id) {
+                addresses.retain(|a| a != addr && a.connected());
+                if addresses.is_empty() {
+                    state.rooms.remove(&room_id);
+                }
+            }
+        }
+    }
+
+    pub fn cleanup_room(&self, room_id: i64) {
+        let mut state = self
+            .state
+            .write()
+            .expect("chat rooms lock should be available");
+        Self::prune_disconnected(&mut state);
+        if let Some(addresses) = state.rooms.get_mut(&room_id) {
             addresses.retain(Addr::connected);
             if addresses.is_empty() {
-                state.rooms.remove(room_id);
+                state.rooms.remove(&room_id);
             }
         }
     }
 
-    pub fn connected_recipients(&self, room_id: &str) -> Vec<Addr<A>> {
+    pub fn is_user_online(&self, wallet: &str) -> bool {
         let mut state = self
             .state
             .write()
             .expect("chat rooms lock should be available");
-        let Some(addresses) = state.rooms.get_mut(room_id) else {
+        let Some(conns) = state.users.get_mut(wallet) else {
+            return false;
+        };
+        conns.retain(Addr::connected);
+        let online = !conns.is_empty();
+        if !online {
+            state.users.remove(wallet);
+        }
+        online
+    }
+
+    pub fn user_connections(&self, wallet: &str) -> Vec<Addr<A>> {
+        let mut state = self
+            .state
+            .write()
+            .expect("chat rooms lock should be available");
+        let Some(conns) = state.users.get_mut(wallet) else {
+            return Vec::new();
+        };
+        conns.retain(Addr::connected);
+        let cloned = conns.clone();
+        if cloned.is_empty() {
+            state.users.remove(wallet);
+        }
+        cloned
+    }
+
+    pub fn other_user_connections(&self, wallet: &str, except: &Addr<A>) -> Vec<Addr<A>> {
+        self.user_connections(wallet)
+            .into_iter()
+            .filter(|a| a != except)
+            .collect()
+    }
+
+    pub fn connected_recipients(&self, room_id: i64) -> Vec<Addr<A>> {
+        let mut state = self
+            .state
+            .write()
+            .expect("chat rooms lock should be available");
+        let Some(addresses) = state.rooms.get_mut(&room_id) else {
             return Vec::new();
         };
         addresses.retain(Addr::connected);
-        addresses.clone()
+        let cloned = addresses.clone();
+        if cloned.is_empty() {
+            state.rooms.remove(&room_id);
+        }
+        cloned
+    }
+
+    #[allow(dead_code)]
+    pub fn active_room_ids(&self) -> Vec<i64> {
+        let mut state = self
+            .state
+            .write()
+            .expect("chat rooms lock should be available");
+        Self::prune_disconnected(&mut state);
+        state.rooms.keys().copied().collect()
     }
 
     pub fn all_connected_recipients(&self) -> Vec<Addr<A>> {
@@ -127,12 +255,12 @@ impl<A: Actor> RoomRegistry<A> {
             .state
             .write()
             .expect("chat rooms lock should be available");
-        let mut all = Vec::new();
-        for addresses in state.rooms.values_mut() {
-            addresses.retain(Addr::connected);
-            all.extend(addresses.iter().cloned());
-        }
-        all
+        Self::prune_disconnected(&mut state);
+        state
+            .users
+            .values()
+            .flat_map(|conns| conns.iter().cloned())
+            .collect()
     }
 }
 
@@ -141,18 +269,25 @@ impl<A: Actor> RoomRegistry<A> {
 pub enum ClientEvent {
     Join {
         request_id: Option<String>,
-        nickname: String,
+        room_slug: String,
+    },
+    LeaveRoom {
+        request_id: Option<String>,
+        room_id: i64,
     },
     Message {
         request_id: Option<String>,
+        room_id: i64,
         body: String,
     },
     Delete {
         request_id: Option<String>,
+        room_id: i64,
         message_id: i64,
     },
     UploadStart {
         request_id: Option<String>,
+        room_id: i64,
         message_id: i64,
         filename: String,
         size: usize,
@@ -164,6 +299,7 @@ pub enum ClientEvent {
     },
     DownloadRequest {
         request_id: Option<String>,
+        room_id: i64,
         attachment_id: i64,
     },
     UploadChunk {
@@ -173,9 +309,11 @@ pub enum ClientEvent {
     },
     VoiceJoin {
         request_id: Option<String>,
+        room_id: i64,
     },
     VoiceLeave {
         request_id: Option<String>,
+        room_id: i64,
     },
     VoiceOffer {
         request_id: Option<String>,
@@ -199,18 +337,25 @@ pub fn parse_client_event(buf: &[u8]) -> ChatResult<ClientEvent> {
     match frame.payload {
         Some(client_frame::Payload::Join(msg)) => Ok(ClientEvent::Join {
             request_id: opt_string(msg.request_id),
-            nickname: msg.nickname,
+            room_slug: msg.room_slug,
+        }),
+        Some(client_frame::Payload::LeaveRoom(msg)) => Ok(ClientEvent::LeaveRoom {
+            request_id: opt_string(msg.request_id),
+            room_id: msg.room_id,
         }),
         Some(client_frame::Payload::Message(msg)) => Ok(ClientEvent::Message {
             request_id: opt_string(msg.request_id),
+            room_id: msg.room_id,
             body: msg.body,
         }),
         Some(client_frame::Payload::Delete(msg)) => Ok(ClientEvent::Delete {
             request_id: opt_string(msg.request_id),
+            room_id: msg.room_id,
             message_id: msg.message_id,
         }),
         Some(client_frame::Payload::UploadStart(msg)) => Ok(ClientEvent::UploadStart {
             request_id: opt_string(msg.request_id),
+            room_id: msg.room_id,
             message_id: msg.message_id,
             filename: msg.filename,
             size: msg.size as usize,
@@ -222,6 +367,7 @@ pub fn parse_client_event(buf: &[u8]) -> ChatResult<ClientEvent> {
         }),
         Some(client_frame::Payload::DownloadRequest(msg)) => Ok(ClientEvent::DownloadRequest {
             request_id: opt_string(msg.request_id),
+            room_id: msg.room_id,
             attachment_id: msg.attachment_id,
         }),
         Some(client_frame::Payload::UploadChunk(msg)) => Ok(ClientEvent::UploadChunk {
@@ -231,9 +377,11 @@ pub fn parse_client_event(buf: &[u8]) -> ChatResult<ClientEvent> {
         }),
         Some(client_frame::Payload::VoiceJoin(msg)) => Ok(ClientEvent::VoiceJoin {
             request_id: opt_string(msg.request_id),
+            room_id: msg.room_id,
         }),
         Some(client_frame::Payload::VoiceLeave(msg)) => Ok(ClientEvent::VoiceLeave {
             request_id: opt_string(msg.request_id),
+            room_id: msg.room_id,
         }),
         Some(client_frame::Payload::VoiceOffer(msg)) => Ok(ClientEvent::VoiceOffer {
             request_id: opt_string(msg.request_id),
@@ -347,18 +495,33 @@ pub fn error_payload_from_error(request_id: Option<&str>, err: &ChatError) -> Ve
     error_payload(request_id, err.code(), err.message())
 }
 
-pub fn joined_payload(request_id: Option<String>, sender_id: &str, sender_name: &str) -> Vec<u8> {
+pub fn joined_payload(
+    request_id: Option<String>,
+    sender_id: &str,
+    sender_name: &str,
+    room_slug: &str,
+    room_id: i64,
+) -> Vec<u8> {
     server_frame(server_frame::Payload::Joined(ServerJoined {
         request_id: request_id.unwrap_or_default(),
         sender_id: sender_id.to_string(),
         sender_name: sender_name.to_string(),
+        room_slug: room_slug.to_string(),
+        room_id,
+    }))
+}
+
+pub fn left_room_payload(request_id: Option<&str>, room_id: i64) -> Vec<u8> {
+    server_frame(server_frame::Payload::LeftRoom(ServerLeftRoom {
+        request_id: request_id.unwrap_or("").to_string(),
+        room_id,
     }))
 }
 
 fn chat_item_proto(item: &ChatMessage) -> ChatItem {
     ChatItem {
         id: item.id,
-        room_id: item.room_id.clone(),
+        room_id: item.room_id,
         sender_id: item.sender_id.clone(),
         sender_name: item.sender_name.clone(),
         body: item.body.clone(),
@@ -376,10 +539,11 @@ fn chat_item_proto(item: &ChatMessage) -> ChatItem {
     }
 }
 
-pub fn history_payload(items: &[ChatMessage]) -> Vec<u8> {
+pub fn history_payload(room_id: i64, items: &[ChatMessage]) -> Vec<u8> {
     let proto_items: Vec<ChatItem> = items.iter().map(chat_item_proto).collect();
     server_frame(server_frame::Payload::History(ServerHistory {
         items: proto_items,
+        room_id,
     }))
 }
 
@@ -390,8 +554,11 @@ pub fn message_payload(item: &ChatMessage, request_id: Option<&str>) -> Vec<u8> 
     }))
 }
 
-pub fn deleted_payload(message_id: i64) -> Vec<u8> {
-    server_frame(server_frame::Payload::Deleted(ServerDeleted { message_id }))
+pub fn deleted_payload(room_id: i64, message_id: i64) -> Vec<u8> {
+    server_frame(server_frame::Payload::Deleted(ServerDeleted {
+        message_id,
+        room_id,
+    }))
 }
 
 pub fn upload_ready_payload(request_id: Option<&str>, upload_id: u32) -> Vec<u8> {
@@ -403,6 +570,7 @@ pub fn upload_ready_payload(request_id: Option<&str>, upload_id: u32) -> Vec<u8>
 
 pub fn upload_done_payload(
     request_id: Option<&str>,
+    room_id: i64,
     attachment_id: i64,
     filename: &str,
     size: i64,
@@ -416,6 +584,7 @@ pub fn upload_done_payload(
         size,
         mime_type: mime_type.to_string(),
         message_id,
+        room_id,
     }))
 }
 
@@ -454,25 +623,26 @@ pub fn download_chunk_payload(attachment_id: i64, index: u32, data: Vec<u8>) -> 
 
 pub async fn join_room_and_get_history(
     app_ctx: &web::Data<AppCtx>,
-    room_id: &str,
-) -> ChatResult<Vec<ChatMessage>> {
-    db::create_room_if_not_exists(app_ctx, room_id).await?;
-    db::get_recent_messages(app_ctx, room_id, None).await
+    room_slug: &str,
+) -> ChatResult<(i64, Vec<ChatMessage>)> {
+    let room_id = db::create_room_if_not_exists(app_ctx, room_slug).await?;
+    let history = db::get_recent_messages_by_room_id(app_ctx, room_id, None).await?;
+    Ok((room_id, history))
 }
 
 pub async fn persist_message(
     app_ctx: &web::Data<AppCtx>,
-    room_id: &str,
+    room_id: i64,
     sender_id: &str,
     sender_name: &str,
     body: &str,
 ) -> ChatResult<ChatMessage> {
-    db::insert_message(app_ctx, room_id, sender_id, sender_name, body).await
+    db::insert_message_by_room_id(app_ctx, room_id, sender_id, sender_name, body).await
 }
 
 pub async fn delete_message(
     app_ctx: &web::Data<AppCtx>,
-    room_id: &str,
+    room_id: i64,
     message_id: i64,
     sender_id: &str,
 ) -> ChatResult<bool> {
@@ -490,33 +660,80 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn room_registry_separates_open_connection_slots_from_room_members() {
-        let registry: RoomRegistry<DummyActor> = RoomRegistry::new();
+    async fn user_registry_tracks_per_user_limits_multi_room_and_routing() {
+        let registry: UserConnectionRegistry<DummyActor> = UserConnectionRegistry::new();
         let a1 = DummyActor.start();
         let a2 = DummyActor.start();
         let a3 = DummyActor.start();
+        let b1 = DummyActor.start();
 
-        // Register 2 open connections (max = 2) without joining any room
-        assert!(registry.try_register_connection(a1.clone(), 2));
-        assert!(registry.try_register_connection(a2.clone(), 2));
-        // 3rd connection is rejected by max_connections limit
-        assert!(!registry.try_register_connection(a3.clone(), 2));
+        // Register 2 connections for Alice (max_per_user = 2, max_total = 3)
+        assert_eq!(
+            registry.try_register_connection("0xalice", a1.clone(), 2, 3),
+            Ok(())
+        );
+        assert_eq!(
+            registry.try_register_connection("0xalice", a2.clone(), 2, 3),
+            Ok(())
+        );
+        // 3rd tab for Alice hits per-user limit even though global slots remain
+        assert_eq!(
+            registry.try_register_connection("0xalice", a3.clone(), 2, 3),
+            Err(ConnectionLimitError::UserLimitExceeded)
+        );
+        // Bob can still connect in the remaining global slot
+        assert_eq!(
+            registry.try_register_connection("0xbob", b1.clone(), 2, 3),
+            Ok(())
+        );
+        // 4th connection overall hits global limit
+        let c1 = DummyActor.start();
+        assert_eq!(
+            registry.try_register_connection("0xcharlie", c1.clone(), 2, 3),
+            Err(ConnectionLimitError::GlobalLimitExceeded)
+        );
 
-        // Neither a1 nor a2 is a broadcast recipient until register_room_member is called
-        assert!(registry.connected_recipients("general").is_empty());
+        // User-level presence & multi-tab helpers
+        assert!(registry.is_user_online("0xalice"));
+        assert!(!registry.is_user_online("0xcharlie"));
+        assert_eq!(registry.user_connections("0xalice").len(), 2);
+        assert_eq!(
+            registry.other_user_connections("0xalice", &a1),
+            vec![a2.clone()]
+        );
 
-        // Promote a1 to room member of "general"
-        registry.register_room_member("general", a1.clone());
-        assert_eq!(registry.connected_recipients("general").len(), 1);
-        assert!(registry.connected_recipients("rust").is_empty());
+        // Neither user receives room broadcasts until joining a room
+        assert!(registry.connected_recipients(1).is_empty());
 
-        // Removing a2 (unjoined) releases a connection slot so a3 can connect
-        registry.remove_connection("general", &a2);
-        assert!(registry.try_register_connection(a3.clone(), 2));
+        // Single connection joins multiple rooms simultaneously
+        registry.register_room_member(1, a1.clone());
+        registry.register_room_member(2, a1.clone());
+        assert_eq!(registry.connected_recipients(1).len(), 1);
+        assert_eq!(registry.connected_recipients(2).len(), 1);
 
-        // Removing a1 removes it from both open_connections and "general" recipients
-        registry.remove_connection("general", &a1);
-        assert!(registry.connected_recipients("general").is_empty());
+        // Leaving one room leaves the other room subscription intact
+        registry.remove_room_member(1, &a1);
+        assert!(registry.connected_recipients(1).is_empty());
+        assert_eq!(registry.connected_recipients(2).len(), 1);
+
+        // Removing a1 cleans up both user index and all remaining joined rooms
+        registry.remove_connection("0xalice", [2], &a1);
+        assert!(registry.connected_recipients(2).is_empty());
+        assert_eq!(registry.user_connections("0xalice"), vec![a2.clone()]);
+
+        // Removing a2 makes Alice offline
+        registry.remove_connection("0xalice", [], &a2);
+        assert!(!registry.is_user_online("0xalice"));
+    }
+
+    #[test]
+    fn validate_room_slug_accepts_valid_and_rejects_invalid() {
+        assert_eq!(validate_room_slug("general").unwrap(), "general");
+        assert_eq!(validate_room_slug("  rust_dev-1  ").unwrap(), "rust_dev-1");
+        assert!(validate_room_slug("").is_err());
+        assert!(validate_room_slug("   ").is_err());
+        assert!(validate_room_slug("bad/slug").is_err());
+        assert!(validate_room_slug(&"a".repeat(MAX_ROOM_SLUG_LEN + 1)).is_err());
     }
 
     #[test]

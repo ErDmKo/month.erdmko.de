@@ -2,7 +2,7 @@ use rusqlite;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use crate::chat::db::{CHAT_MESSAGES_TABLE, CHAT_ROOMS_TABLE};
+use crate::chat::db::CHAT_MESSAGES_TABLE;
 
 pub static ATTACHMENTS_TABLE: &str = "attachments";
 
@@ -110,22 +110,21 @@ pub fn get_attachments_for_message(
         .and_then(Iterator::collect::<Result<Vec<_>, _>>)
 }
 
-/// Return `true` if `message_id` exists in `room_slug` and was authored by `sender_id`.
+/// Return `true` if `message_id` exists in `room_id` and was authored by `sender_id`.
 pub fn is_message_owned_by_sender_in_room(
     conn: &rusqlite::Connection,
     message_id: i64,
-    room_slug: &str,
+    room_id: i64,
     sender_id: &str,
 ) -> rusqlite::Result<bool> {
     let count: i64 = conn.query_row(
         format!(
             "SELECT COUNT(*)
-             FROM {CHAT_MESSAGES_TABLE} m
-             JOIN {CHAT_ROOMS_TABLE} r ON r.id = m.room_id
-             WHERE m.id = ?1 AND r.slug = ?2 AND m.sender_id = ?3"
+             FROM {CHAT_MESSAGES_TABLE}
+             WHERE id = ?1 AND room_id = ?2 AND sender_id = ?3"
         )
         .as_str(),
-        rusqlite::params![message_id, room_slug, sender_id],
+        rusqlite::params![message_id, room_id, sender_id],
         |row| row.get(0),
     )?;
     Ok(count > 0)
@@ -135,7 +134,7 @@ pub fn is_message_owned_by_sender_in_room(
 pub fn get_attachment_data(
     conn: &rusqlite::Connection,
     attachment_id: i64,
-    room_slug: &str,
+    room_id: i64,
 ) -> rusqlite::Result<Option<(AttachmentMeta, Vec<u8>)>> {
     let result = conn.query_row(
         format!(
@@ -143,11 +142,10 @@ pub fn get_attachment_data(
                     datetime(a.created_at) as created_at, a.data
              FROM {ATTACHMENTS_TABLE} a
              JOIN {CHAT_MESSAGES_TABLE} m ON m.id = a.message_id
-             JOIN {CHAT_ROOMS_TABLE} r    ON r.id = m.room_id
-             WHERE a.id = ?1 AND r.slug = ?2"
+             WHERE a.id = ?1 AND m.room_id = ?2"
         )
         .as_str(),
-        rusqlite::params![attachment_id, room_slug],
+        rusqlite::params![attachment_id, room_id],
         |row| {
             let meta = AttachmentMeta {
                 id: row.get("id")?,
@@ -299,13 +297,14 @@ mod tests {
 
     // ── helpers ──────────────────────────────────────────────────────────────
 
-    /// Insert a room + message and return the message id.
-    async fn seed_message(ctx: &web::Data<AppCtx>, room: &str) -> i64 {
-        create_room_if_not_exists(ctx, room).await.unwrap();
-        insert_message(ctx, room, "u1", "alice", "hello")
+    /// Insert a room + message and return `(room_id, message_id)`.
+    async fn seed_message(ctx: &web::Data<AppCtx>, room: &str) -> (i64, i64) {
+        let room_id = create_room_if_not_exists(ctx, room).await.unwrap();
+        let msg_id = insert_message(ctx, room, "u1", "alice", "hello")
             .await
             .unwrap()
-            .id
+            .id;
+        (room_id, msg_id)
     }
 
     // ── 1. Migration test ─────────────────────────────────────────────────────
@@ -337,7 +336,7 @@ mod tests {
     #[actix_web::test]
     async fn insert_stores_all_fields() {
         let ctx = setup_ctx();
-        let msg_id = seed_message(&ctx, "general").await;
+        let (_, msg_id) = seed_message(&ctx, "general").await;
         let conn = ctx.pool.get().unwrap();
 
         let att =
@@ -355,7 +354,7 @@ mod tests {
     #[actix_web::test]
     async fn get_attachments_for_message_returns_meta_without_data() {
         let ctx = setup_ctx();
-        let msg_id = seed_message(&ctx, "general").await;
+        let (_, msg_id) = seed_message(&ctx, "general").await;
         let conn = ctx.pool.get().unwrap();
 
         insert_attachment(&conn, msg_id, "a.txt", 10, "text/plain", b"hello").unwrap();
@@ -372,7 +371,7 @@ mod tests {
     #[actix_web::test]
     async fn get_attachment_data_returns_blob_for_correct_room() {
         let ctx = setup_ctx();
-        let msg_id = seed_message(&ctx, "general").await;
+        let (room_id, msg_id) = seed_message(&ctx, "general").await;
         let conn = ctx.pool.get().unwrap();
 
         let att = insert_attachment(
@@ -385,7 +384,7 @@ mod tests {
         )
         .unwrap();
 
-        let result = get_attachment_data(&conn, att.meta.id, "general").unwrap();
+        let result = get_attachment_data(&conn, att.meta.id, room_id).unwrap();
         assert!(result.is_some());
         let (meta, data) = result.unwrap();
         assert_eq!(meta.id, att.meta.id);
@@ -396,7 +395,7 @@ mod tests {
     #[actix_web::test]
     async fn deleting_message_cascades_to_attachments() {
         let ctx = setup_ctx();
-        let msg_id = seed_message(&ctx, "general").await;
+        let (_, msg_id) = seed_message(&ctx, "general").await;
         let conn = ctx.pool.get().unwrap();
 
         let att = insert_attachment(&conn, msg_id, "x.jpg", 5, "image/jpeg", b"bytes").unwrap();
@@ -422,12 +421,13 @@ mod tests {
     #[actix_web::test]
     async fn get_attachment_data_rejects_wrong_room() {
         let ctx = setup_ctx();
-        let msg_id = seed_message(&ctx, "room-a").await;
+        let (_room_a_id, msg_id) = seed_message(&ctx, "room-a").await;
+        let room_b_id = create_room_if_not_exists(&ctx, "room-b").await.unwrap();
         let conn = ctx.pool.get().unwrap();
 
         let att = insert_attachment(&conn, msg_id, "secret.txt", 3, "text/plain", b"abc").unwrap();
 
-        let result = get_attachment_data(&conn, att.meta.id, "room-b").unwrap();
+        let result = get_attachment_data(&conn, att.meta.id, room_b_id).unwrap();
         assert!(
             result.is_none(),
             "should not return attachment from another room"
@@ -438,7 +438,7 @@ mod tests {
     #[actix_web::test]
     async fn enforce_storage_limit_removes_oldest_first() {
         let ctx = setup_ctx();
-        let msg_id = seed_message(&ctx, "general").await;
+        let (_, msg_id) = seed_message(&ctx, "general").await;
         let conn = ctx.pool.get().unwrap();
 
         // Three attachments with size 10 each (total 30)

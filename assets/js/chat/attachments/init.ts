@@ -8,6 +8,7 @@ import {
     genClass,
     genRef,
     genTagName,
+    SIGNAL_GET,
     SIGNAL_SET,
     on,
     trigger,
@@ -28,6 +29,7 @@ import {
     CLIENT_FRAME_PAYLOAD_VALUE,
     CLIENT_FRAME_MESSAGE,
     CLIENT_MESSAGE_REQUEST_ID,
+    CLIENT_MESSAGE_ROOM_ID,
 } from '@month/gen/chat';
 import {
     CHAT_SOCKET_INCOMING,
@@ -50,6 +52,7 @@ import {
     UPLOAD_PROGRESS_TOTAL,
     renderAttachmentFromUploadDone,
     getUploadDoneMessageId,
+    getUploadDoneRoomId,
     startUpload,
     uploadPreviewTemplate,
 } from './handler';
@@ -69,7 +72,10 @@ import {
     CHAT_REF_UPLOAD_PREVIEW,
     CHAT_REF_FILE_INPUT,
 } from '../chat-ui/template';
-import { CHAT_UI_STATE_UPLOAD_VISIBLE } from '../chat-ui/state';
+import {
+    CHAT_UI_STATE_ROOM_ID,
+    CHAT_UI_STATE_UPLOAD_VISIBLE,
+} from '../chat-ui/state';
 import { $chat__attachments } from '@month/gen/styles';
 
 // ── local ref constant for on-the-fly <ul> ────────────────────────────────────
@@ -139,6 +145,10 @@ export const initAttachments =
                     )
                         return;
                     const uploadDone = wsEvent[SERVER_FRAME_PAYLOAD_VALUE];
+                    const currentRoomId =
+                        state[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET]();
+                    const doneRoomId = getUploadDoneRoomId(uploadDone);
+                    if (doneRoomId && doneRoomId !== currentRoomId) return;
                     const messageId = getUploadDoneMessageId(uploadDone);
                     const msgEl = refs[CHAT_REF_MESSAGES].querySelector(
                         `[data-message-id="${messageId}"]`
@@ -164,7 +174,8 @@ export const initAttachments =
                         ctx,
                         socket,
                         ulEl,
-                        uploadDone
+                        uploadDone,
+                        currentRoomId
                     );
                 }, incoming);
 
@@ -212,6 +223,8 @@ export const initAttachments =
                     command[CLIENT_FRAME_PAYLOAD_VALUE][
                         CLIENT_MESSAGE_REQUEST_ID
                     ];
+                const msgRoomId =
+                    command[CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_MESSAGE_ROOM_ID];
                 const fileToUpload = pendingFile;
                 const progress = pendingProgress;
                 pendingFile = null;
@@ -220,9 +233,6 @@ export const initAttachments =
                     if (clearUploadPreview) clearUploadPreview();
                     return;
                 }
-                // Keep the preview container visible for upload progress;
-                // reset only the file input so the user can select a new file.
-                // The preview will be cleared on UPLOAD_DONE or UPLOAD_ERROR.
                 pipe(
                     waitForMessageId(msgRequestId),
                     taskMap((messageId: number) => {
@@ -230,6 +240,7 @@ export const initAttachments =
                             ctx,
                             socket,
                             `upload-${ctx.Date.now()}`,
+                            msgRoomId,
                             messageId,
                             fileToUpload
                         );

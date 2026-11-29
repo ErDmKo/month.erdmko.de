@@ -21,7 +21,7 @@ import {
     CLIENT_FRAME_JOIN,
     CLIENT_FRAME_PAYLOAD_VALUE,
     CLIENT_FRAME_PAYLOAD_VARIANT,
-    CLIENT_JOIN_NICKNAME,
+    CLIENT_JOIN_ROOM_SLUG,
     decodeClaimPaymentRequest,
     decodeNonceRequest,
     decodeVerifySiweRequest,
@@ -595,8 +595,8 @@ test('UI handlers drive connect -> sign -> payment -> claim -> join end-to-end',
         CLIENT_FRAME_JOIN
     );
     assert.equal(
-        sentFrames[0]?.[CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_JOIN_NICKNAME],
-        'alice_eth'
+        sentFrames[0]?.[CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_JOIN_ROOM_SLUG],
+        'general'
     );
 });
 

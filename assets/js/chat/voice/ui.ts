@@ -27,9 +27,13 @@ export const renderParticipants = (
     state[CHAT_UI_STATE_VOICE_PARTICIPANTS][SIGNAL_SET](participants);
 };
 
-export const resetVoiceUi = (state: ChatUiState): void => {
+export const resetVoiceCallUi = (state: ChatUiState): void => {
     setInCall(state, false);
     setStatus(state, '');
     setMuteLabel(state, false);
+};
+
+export const resetVoiceUi = (state: ChatUiState): void => {
+    resetVoiceCallUi(state);
     renderParticipants(state, []);
 };

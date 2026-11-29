@@ -3,6 +3,7 @@ import {
     noop,
     on,
     pipe,
+    SIGNAL_GET,
     taskChain,
     taskFork,
     trigger,
@@ -20,6 +21,7 @@ import {
     SERVER_FRAME_VOICE_ICE,
     SERVER_FRAME_VOICE_ERROR,
     SERVER_VOICE_STATE_PARTICIPANTS,
+    SERVER_VOICE_STATE_ROOM_ID,
     SERVER_VOICE_ANSWER_REQUEST_ID,
     SERVER_VOICE_ANSWER_SDP,
     SERVER_VOICE_ICE_CANDIDATE,
@@ -27,6 +29,7 @@ import {
     SERVER_VOICE_ICE_SDP_MLINE_IDX,
     SERVER_VOICE_ERROR_REQUEST_ID,
     SERVER_VOICE_ERROR_CODE,
+    SERVER_VOICE_ERROR_ROOM_ID,
 } from '@month/gen/chat';
 import type { ServerFramePayload } from '@month/gen/chat';
 import {
@@ -45,6 +48,7 @@ import {
 } from '../protocol/incoming';
 import { CHAT_REF_VOICE_REMOTE_AUDIO } from '../chat-ui/template';
 import type { ChatUiRefs } from '../chat-ui/template';
+import { CHAT_UI_STATE_ROOM_ID } from '../chat-ui/state';
 import type { ChatUiState } from '../chat-ui/state';
 import {
     CHAT_UI_EVENT_TYPE,
@@ -85,6 +89,7 @@ import {
     setStatus,
     setMuteLabel,
     renderParticipants,
+    resetVoiceCallUi,
     resetVoiceUi,
 } from './ui';
 
@@ -104,6 +109,22 @@ declare global {
 // the existing chat WebSocket. Uses the same `ChatSocket` as chat/attachments
 // — no separate connection.
 
+export const formatVoiceErrorMessage = (code: string): string => {
+    if (code === 'VOICE_ALREADY_JOINED') {
+        return 'Already in a voice call in another tab or room.';
+    }
+    if (code === 'VOICE_ROOM_FULL') {
+        return 'Voice room is full.';
+    }
+    if (code === 'VOICE_SERVER_FULL') {
+        return 'Voice server is at capacity. Try again later.';
+    }
+    if (code === 'NOT_IN_ROOM') {
+        return 'Join the room before joining voice.';
+    }
+    return `Voice error: ${code}`;
+};
+
 export const initVoice =
     (ctx: Window, socket: ChatSocket, chatUiObs: ChatUiObs): Task<void> =>
     (resolve) => {
@@ -114,6 +135,7 @@ export const initVoice =
         let uiState: ChatUiState | null = null;
         let localStream: MediaStream | null = null;
         let peer: VoicePeer | null = null;
+        let activeVoiceRoomId = 0;
         let isMuted = false;
 
         const showError = (message: string) => {
@@ -141,13 +163,21 @@ export const initVoice =
 
         // ── Leave / cleanup ───────────────────────────────────────────────────
 
-        const leaveVoice = (sendLeave: boolean) => {
+        const leaveVoice = (
+            sendLeave: boolean,
+            clearParticipants: boolean = true
+        ) => {
             if (sendLeave && (peer || localStream)) {
+                const roomId =
+                    activeVoiceRoomId ||
+                    (uiState
+                        ? uiState[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET]()
+                        : 0);
                 outgoing(
                     bindArg(
                         [
                             CLIENT_FRAME_VOICE_LEAVE,
-                            [`voice-leave-${ctx.Date.now()}`],
+                            [`voice-leave-${ctx.Date.now()}`, roomId],
                         ] as const,
                         trigger
                     )
@@ -159,8 +189,12 @@ export const initVoice =
             );
             peer = null;
             localStream = null;
+            activeVoiceRoomId = 0;
             isMuted = false;
-            if (uiState) resetVoiceUi(uiState);
+            if (uiState) {
+                if (clearParticipants) resetVoiceUi(uiState);
+                else resetVoiceCallUi(uiState);
+            }
         };
 
         // ── Peer event handling (ICE candidates, remote track, ICE state) ─────
@@ -231,13 +265,19 @@ export const initVoice =
                                 return;
                             }
                             localStream = stream;
+                            const roomId =
+                                uiState[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET]();
+                            activeVoiceRoomId = roomId;
                             setInCall(uiState, true);
                             setStatus(uiState, 'Connecting...');
                             outgoing(
                                 bindArg(
                                     [
                                         CLIENT_FRAME_VOICE_JOIN,
-                                        [`voice-join-${ctx.Date.now()}`],
+                                        [
+                                            `voice-join-${ctx.Date.now()}`,
+                                            roomId,
+                                        ],
                                     ] as const,
                                     trigger
                                 )
@@ -251,6 +291,10 @@ export const initVoice =
                         }
                 ),
                 taskChain((sdp: string): Task<void> => (resolveSend) => {
+                    if (!peer) {
+                        resolveSend();
+                        return;
+                    }
                     outgoing(
                         bindArg(
                             [
@@ -309,11 +353,18 @@ export const initVoice =
 
             if (variant === SERVER_FRAME_VOICE_STATE) {
                 if (!uiState) return;
+                const value = event[SERVER_FRAME_PAYLOAD_VALUE];
+                const currentRoomId =
+                    uiState[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET]();
+                if (
+                    value[SERVER_VOICE_STATE_ROOM_ID] &&
+                    value[SERVER_VOICE_STATE_ROOM_ID] !== currentRoomId
+                ) {
+                    return;
+                }
                 renderParticipants(
                     uiState,
-                    event[SERVER_FRAME_PAYLOAD_VALUE][
-                        SERVER_VOICE_STATE_PARTICIPANTS
-                    ]
+                    value[SERVER_VOICE_STATE_PARTICIPANTS]
                 );
                 return;
             }
@@ -364,12 +415,25 @@ export const initVoice =
 
             if (variant === SERVER_FRAME_VOICE_ERROR) {
                 const value = event[SERVER_FRAME_PAYLOAD_VALUE];
-                showError(`Voice error: ${value[SERVER_VOICE_ERROR_CODE]}`);
+                const code = value[SERVER_VOICE_ERROR_CODE];
+                const errRoomId = value[SERVER_VOICE_ERROR_ROOM_ID];
+                if (
+                    uiState &&
+                    errRoomId &&
+                    errRoomId !== uiState[CHAT_UI_STATE_ROOM_ID][SIGNAL_GET]()
+                ) {
+                    return;
+                }
                 void value[SERVER_VOICE_ERROR_REQUEST_ID];
-                // Any voice error while attempting/holding a call is treated as
-                // fatal to that call — tear down rather than leave a half-open
-                // RTCPeerConnection dangling with no matching server-side state.
-                leaveVoice(false);
+                // Ignore trailing VOICE_NOT_JOINED responses from an offer/ICE
+                // already aborted by an earlier voice error (e.g. VOICE_ALREADY_JOINED).
+                if (code === 'VOICE_NOT_JOINED' && !peer && !localStream) {
+                    return;
+                }
+                showError(formatVoiceErrorMessage(code));
+                // Tear down local call state without clearing the room's
+                // participant list (other tabs/users remain in voice).
+                leaveVoice(false, false);
                 return;
             }
         }, incoming);

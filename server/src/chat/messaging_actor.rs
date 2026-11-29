@@ -1,23 +1,77 @@
-use actix::AsyncContext;
+use actix::{AsyncContext, Handler, Message};
 use actix_web_actors::ws;
 use chrono::Utc;
 use log::{info, warn};
 
-use crate::auth::db::set_wallet_nickname;
 use crate::auth::service::normalize_wallet_address;
+use crate::chat::db::ChatMessage;
 use crate::chat::service::{self as chat_service};
 use crate::pages::chat::chat_actor::{ChatWs, PushEvent};
+
+#[derive(Message)]
+#[rtype(result = "()")]
+struct JoinRoomReady {
+    seq: u64,
+    request_id: Option<String>,
+    room_id: i64,
+    room_slug: String,
+    sender_name: String,
+    history: Vec<ChatMessage>,
+}
+
+impl Handler<JoinRoomReady> for ChatWs {
+    type Result = ();
+    fn handle(&mut self, msg: JoinRoomReady, ctx: &mut Self::Context) {
+        if self
+            .left_room_seq
+            .get(&msg.room_id)
+            .is_some_and(|&left_seq| left_seq > msg.seq)
+        {
+            return;
+        }
+        self.session.set_nickname(msg.sender_name.clone());
+        self.joined_rooms.insert(msg.room_id);
+        ChatWs::register_room_member(msg.room_id, ctx.address());
+        info!(
+            "event=chat_join room_id={} room_slug={} sender_id={} nickname={}",
+            msg.room_id, msg.room_slug, self.sender_id, msg.sender_name
+        );
+        ctx.binary(chat_service::joined_payload(
+            msg.request_id,
+            &self.sender_id,
+            &msg.sender_name,
+            &msg.room_slug,
+            msg.room_id,
+        ));
+        ctx.binary(chat_service::history_payload(msg.room_id, &msg.history));
+    }
+}
 
 impl ChatWs {
     pub(crate) fn on_join(
         &mut self,
         request_id: Option<String>,
-        nickname: String,
+        room_slug: String,
         ctx: &mut ws::WebsocketContext<Self>,
     ) {
+        let room_slug = match chat_service::validate_room_slug(&room_slug) {
+            Ok(slug) => slug,
+            Err(err) => {
+                Self::send_error(
+                    None,
+                    &self.sender_id,
+                    ctx,
+                    request_id.as_deref(),
+                    err.code(),
+                    err.message(),
+                );
+                return;
+            }
+        };
+
         if normalize_wallet_address(&self.sender_id).is_err() {
             Self::send_error(
-                &self.room_id,
+                None,
                 &self.sender_id,
                 ctx,
                 request_id.as_deref(),
@@ -32,14 +86,14 @@ impl ChatWs {
             Ok(c) => c,
             Err(err) => {
                 warn!(
-                    "event=chat_error room_id={} sender_id={} code=INTERNAL request_id={} error={:?}",
-                    self.room_id,
+                    "event=chat_error room_slug={} sender_id={} code=INTERNAL request_id={} error={:?}",
+                    room_slug,
                     self.sender_id,
                     request_id.as_deref().unwrap_or("null"),
                     err
                 );
                 Self::send_error(
-                    &self.room_id,
+                    None,
                     &self.sender_id,
                     ctx,
                     request_id.as_deref(),
@@ -55,7 +109,7 @@ impl ChatWs {
             Err((code, message)) => {
                 drop(conn);
                 Self::send_error(
-                    &self.room_id,
+                    None,
                     &self.sender_id,
                     ctx,
                     request_id.as_deref(),
@@ -68,55 +122,41 @@ impl ChatWs {
                 return;
             }
         };
+        drop(conn);
 
-        let candidate_nickname = if !nickname.trim().is_empty() {
-            nickname.trim().to_string()
-        } else if let Some(existing) = profile.nickname {
-            existing
-        } else {
+        let Some(valid_nickname) = profile
+            .nickname
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+        else {
             Self::send_error(
-                &self.room_id,
+                None,
                 &self.sender_id,
                 ctx,
                 request_id.as_deref(),
                 "VALIDATION_ERROR",
-                "Nickname must be between 1 and 32 lowercase ASCII characters.",
+                "Nickname must be set on your wallet profile before joining a room.",
             );
             return;
         };
 
-        let updated_profile =
-            match set_wallet_nickname(&conn, &self.sender_id, &candidate_nickname, now_unix) {
-                Ok(p) => p,
-                Err(err) => {
-                    Self::send_error(
-                        &self.room_id,
-                        &self.sender_id,
-                        ctx,
-                        request_id.as_deref(),
-                        err.code(),
-                        err.message(),
-                    );
-                    return;
-                }
-            };
-        drop(conn);
-
-        let valid_nickname = updated_profile.nickname.unwrap_or(candidate_nickname);
-        self.session.set_nickname(valid_nickname.clone());
-        let room_id = self.room_id.clone();
+        let seq = self.next_join_seq();
         let sender_id = self.sender_id.clone();
         let app_ctx = self.app_ctx.clone();
         let addr = ctx.address();
         actix_web::rt::spawn(async move {
-            let history_items = match chat_service::join_room_and_get_history(&app_ctx, &room_id)
-                .await
+            let (room_id, history_items) = match chat_service::join_room_and_get_history(
+                &app_ctx, &room_slug,
+            )
+            .await
             {
-                Ok(items) => items,
+                Ok(res) => res,
                 Err(err) => {
                     warn!(
-                        "event=chat_error room_id={} sender_id={} code={} request_id={} error={:?} details={:?}",
-                        room_id,
+                        "event=chat_error room_slug={} sender_id={} code={} request_id={} error={:?} details={:?}",
+                        room_slug,
                         sender_id,
                         err.code(),
                         request_id.as_deref().unwrap_or("null"),
@@ -130,32 +170,85 @@ impl ChatWs {
                     return;
                 }
             };
-            info!(
-                "event=chat_join room_id={} sender_id={} nickname={}",
-                room_id, sender_id, valid_nickname
-            );
-            addr.do_send(PushEvent(chat_service::joined_payload(
-                request_id.clone(),
-                &sender_id,
-                &valid_nickname,
-            )));
-            addr.do_send(PushEvent(chat_service::history_payload(&history_items)));
-            ChatWs::register_room_member(&room_id, addr);
+            addr.do_send(JoinRoomReady {
+                seq,
+                request_id,
+                room_id,
+                room_slug,
+                sender_name: valid_nickname,
+                history: history_items,
+            });
         });
+    }
+
+    pub(crate) fn on_leave_room(
+        &mut self,
+        request_id: Option<String>,
+        room_id: i64,
+        ctx: &mut ws::WebsocketContext<Self>,
+    ) {
+        if room_id <= 0 {
+            Self::send_error(
+                Some(room_id),
+                &self.sender_id,
+                ctx,
+                request_id.as_deref(),
+                "VALIDATION_ERROR",
+                "Room id must be a positive integer.",
+            );
+            return;
+        }
+
+        if !self.verify_active_token(Some(room_id), request_id.as_deref(), ctx) {
+            return;
+        }
+
+        // Invalidate any in-flight Join that resolves to this room_id.
+        let seq = self.next_join_seq();
+        self.left_room_seq.insert(room_id, seq);
+        self.joined_rooms.remove(&room_id);
+        ChatWs::remove_room_member(room_id, &ctx.address());
+
+        for upload_id in self.uploads.cancel_room_uploads(room_id) {
+            info!(
+                "event=attachment_upload_cancelled upload_id={} room_id={} sender_id={} reason=leave_room",
+                upload_id, room_id, self.sender_id,
+            );
+        }
+
+        if self
+            .session
+            .voice
+            .as_ref()
+            .is_some_and(|v| v.room_id == room_id)
+        {
+            self.do_voice_leave();
+        }
+
+        info!(
+            "event=chat_leave_room room_id={} sender_id={}",
+            room_id, self.sender_id
+        );
+        ctx.binary(chat_service::left_room_payload(
+            request_id.as_deref(),
+            room_id,
+        ));
     }
 
     pub(crate) fn on_message(
         &mut self,
         request_id: Option<String>,
+        room_id: i64,
         body: String,
         ctx: &mut ws::WebsocketContext<Self>,
     ) {
-        let Some(sender_name) = self.require_joined_member(request_id.as_deref(), ctx) else {
+        let Some(sender_name) = self.require_joined_room(room_id, request_id.as_deref(), ctx)
+        else {
             return;
         };
         if self.session.is_rate_limited() {
             Self::send_error(
-                &self.room_id,
+                Some(room_id),
                 &self.sender_id,
                 ctx,
                 request_id.as_deref(),
@@ -164,12 +257,11 @@ impl ChatWs {
             );
             return;
         }
-        let room_id = self.room_id.clone();
         let sender_id = self.sender_id.clone();
         let app_ctx = self.app_ctx.clone();
         let addr = ctx.address();
         actix_web::rt::spawn(async move {
-            match chat_service::persist_message(&app_ctx, &room_id, &sender_id, &sender_name, &body)
+            match chat_service::persist_message(&app_ctx, room_id, &sender_id, &sender_name, &body)
                 .await
             {
                 Ok(item) => {
@@ -180,7 +272,7 @@ impl ChatWs {
                         item.body.chars().count()
                     );
                     ChatWs::broadcast_to_room(
-                        &room_id,
+                        room_id,
                         chat_service::message_payload(&item, request_id.as_deref()),
                     );
                 }
@@ -206,24 +298,27 @@ impl ChatWs {
     pub(crate) fn on_delete(
         &mut self,
         request_id: Option<String>,
+        room_id: i64,
         message_id: i64,
         ctx: &mut ws::WebsocketContext<Self>,
     ) {
-        let Some(_) = self.require_joined_member(request_id.as_deref(), ctx) else {
+        let Some(_) = self.require_joined_room(room_id, request_id.as_deref(), ctx) else {
             return;
         };
-        let room_id = self.room_id.clone();
         let sender_id = self.sender_id.clone();
         let app_ctx = self.app_ctx.clone();
         let addr = ctx.address();
         actix_web::rt::spawn(async move {
-            match chat_service::delete_message(&app_ctx, &room_id, message_id, &sender_id).await {
+            match chat_service::delete_message(&app_ctx, room_id, message_id, &sender_id).await {
                 Ok(true) => {
                     info!(
                         "event=chat_delete room_id={} sender_id={} message_id={}",
                         room_id, sender_id, message_id
                     );
-                    ChatWs::broadcast_to_room(&room_id, chat_service::deleted_payload(message_id));
+                    ChatWs::broadcast_to_room(
+                        room_id,
+                        chat_service::deleted_payload(room_id, message_id),
+                    );
                 }
                 Ok(false) => {
                     warn!(

@@ -69,6 +69,7 @@ import {
     SERVER_UPLOAD_DONE_SIZE,
     SERVER_UPLOAD_DONE_MIME_TYPE,
     SERVER_UPLOAD_DONE_MESSAGE_ID,
+    SERVER_UPLOAD_DONE_ROOM_ID,
 } from '@month/gen/chat';
 import type {
     AttachmentItem,
@@ -217,6 +218,7 @@ export const startUpload = (
     ctx: Window,
     socket: BaseChatSocket,
     requestId: string,
+    roomId: number,
     messageId: number,
     file: File
 ): ObserverInstance<UploadEvent> => {
@@ -321,6 +323,7 @@ export const startUpload = (
                     file.name,
                     file.size,
                     file.type || 'application/octet-stream',
+                    roomId,
                 ],
             ] as const,
             trigger
@@ -350,6 +353,7 @@ export const startDownload = (
     ctx: Window,
     socket: BaseChatSocket,
     requestId: string,
+    roomId: number,
     attachmentId: number
 ): ObserverInstance<DownloadEvent> => {
     const outgoing = socket[CHAT_SOCKET_OUTGOING];
@@ -465,7 +469,10 @@ export const startDownload = (
     on(handleEvent, wsEvents);
     outgoing(
         bindArg(
-            [CLIENT_FRAME_DOWNLOAD_REQUEST, [requestId, attachmentId]] as const,
+            [
+                CLIENT_FRAME_DOWNLOAD_REQUEST,
+                [requestId, attachmentId, roomId],
+            ] as const,
             trigger
         )
     );
@@ -501,7 +508,8 @@ export const renderAttachment = (
     ctx: Window,
     socket: BaseChatSocket,
     ulEl: HTMLUListElement,
-    attachment: AttachmentItem
+    attachment: AttachmentItem,
+    roomId: number
 ): void => {
     const downloadState = createStore<DownloadEvent | null>(null);
     const progress = mapSignal((event: DownloadEvent | null): string => {
@@ -525,6 +533,7 @@ export const renderAttachment = (
             ctx,
             socket,
             requestId,
+            roomId,
             attachment[ATTACHMENT_ITEM_ID]
         );
         downloadObs(bindArg(downloadState[SIGNAL_SET], on));
@@ -567,7 +576,8 @@ export const renderAttachmentFromUploadDone = (
     ctx: Window,
     socket: BaseChatSocket,
     ulEl: HTMLUListElement,
-    uploadDone: ServerUploadDone
+    uploadDone: ServerUploadDone,
+    roomId: number = uploadDone[SERVER_UPLOAD_DONE_ROOM_ID]
 ): void => {
     const attachment = [
         uploadDone[SERVER_UPLOAD_DONE_ATTACHMENT_ID],
@@ -575,8 +585,11 @@ export const renderAttachmentFromUploadDone = (
         uploadDone[SERVER_UPLOAD_DONE_SIZE],
         uploadDone[SERVER_UPLOAD_DONE_MIME_TYPE],
     ] as unknown as AttachmentItem;
-    renderAttachment(ctx, socket, ulEl, attachment);
+    renderAttachment(ctx, socket, ulEl, attachment, roomId);
 };
 
 export const getUploadDoneMessageId = (uploadDone: ServerUploadDone): number =>
     uploadDone[SERVER_UPLOAD_DONE_MESSAGE_ID];
+
+export const getUploadDoneRoomId = (uploadDone: ServerUploadDone): number =>
+    uploadDone[SERVER_UPLOAD_DONE_ROOM_ID];

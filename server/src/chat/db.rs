@@ -15,7 +15,7 @@ pub static CHAT_MESSAGES_TABLE: &str = "messages";
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub id: i64,
-    pub room_id: String,
+    pub room_id: i64,
     pub sender_id: String,
     pub sender_name: String,
     pub body: String,
@@ -143,10 +143,10 @@ fn enforce_rooms_storage_limit(
 pub async fn create_room_if_not_exists(
     app_ctx: &web::Data<AppCtx>,
     room_slug: &str,
-) -> ChatResult<()> {
+) -> ChatResult<i64> {
     let room = room_slug.trim();
     if room.is_empty() {
-        return Err(ChatError::validation("room id is required"));
+        return Err(ChatError::validation("room slug is required"));
     }
     let pool = app_ctx.pool.clone();
     let room_slug = room.to_string();
@@ -160,25 +160,31 @@ pub async fn create_room_if_not_exists(
         .map_err(|err| ChatError::internal("Failed to enable foreign keys.", format!("{err:?}")))?;
     conn.execute(
         format!("INSERT OR IGNORE INTO {CHAT_ROOMS_TABLE} (slug) VALUES (?1)").as_str(),
-        (room_slug,),
+        (&room_slug,),
     )
     .map_err(|err| ChatError::internal("Failed to create room.", format!("{err:?}")))?;
+    let room_id: i64 = conn
+        .query_row(
+            format!("SELECT id FROM {CHAT_ROOMS_TABLE} WHERE slug = ?1").as_str(),
+            (&room_slug,),
+            |row| row.get(0),
+        )
+        .map_err(|err| ChatError::internal("Failed to resolve room id.", format!("{err:?}")))?;
     enforce_rooms_storage_limit(&conn, MAX_ROOMS_STORAGE_BYTES).map_err(|err| {
         ChatError::internal("Failed to enforce room storage limit.", format!("{err:?}"))
     })?;
-    Ok(())
+    Ok(room_id)
 }
 
-pub async fn insert_message(
+pub async fn insert_message_by_room_id(
     app_ctx: &web::Data<AppCtx>,
-    room_slug: &str,
+    room_id: i64,
     sender_id: &str,
     sender_name: &str,
     body: &str,
 ) -> ChatResult<ChatMessage> {
-    let room = room_slug.trim();
-    if room.is_empty() {
-        return Err(ChatError::validation("room id is required"));
+    if room_id <= 0 {
+        return Err(ChatError::validation("room id must be positive"));
     }
     let sender = sender_id.trim();
     if sender.is_empty() {
@@ -190,7 +196,6 @@ pub async fn insert_message(
     }
     let body = validate_chat_message_body(body)?;
     let pool = app_ctx.pool.clone();
-    let room_slug = room.to_string();
     let sender_id = sender.to_string();
     let sender_name = sender_name.to_string();
     let conn = web::block(move || pool.get())
@@ -201,33 +206,27 @@ pub async fn insert_message(
         })?;
     ensure_foreign_keys(&conn)
         .map_err(|err| ChatError::internal("Failed to enable foreign keys.", format!("{err:?}")))?;
-    let room_db_id: i64 = conn
-        .query_row(
-            format!("SELECT id FROM {CHAT_ROOMS_TABLE} WHERE slug = ?1").as_str(),
-            (&room_slug,),
-            |row| row.get(0),
-        )
-        .map_err(|_| ChatError::validation("room id is required"))?;
     conn.execute(
         format!(
             "INSERT INTO {CHAT_MESSAGES_TABLE} (room_id, sender_id, sender_name, body) VALUES (?1, ?2, ?3, ?4)"
         )
         .as_str(),
-        (room_db_id, &sender_id, &sender_name, &body),
+        (room_id, &sender_id, &sender_name, &body),
     )
     .map_err(|err| ChatError::internal("Failed to persist message.", format!("{err:?}")))?;
     let id = conn.last_insert_rowid();
     let mut stmt = conn
         .prepare(
             format!(
-                "SELECT m.id, r.slug as room_id, m.sender_id, m.sender_name, m.body, datetime(m.created_at) as created_at
-                FROM {CHAT_MESSAGES_TABLE} m
-                JOIN {CHAT_ROOMS_TABLE} r ON r.id = m.room_id
-                WHERE m.id = ?1"
+                "SELECT id, room_id, sender_id, sender_name, body, datetime(created_at) as created_at
+                FROM {CHAT_MESSAGES_TABLE}
+                WHERE id = ?1"
             )
             .as_str(),
         )
-        .map_err(|err| ChatError::internal("Failed to prepare inserted message query.", format!("{err:?}")))?;
+        .map_err(|err| {
+            ChatError::internal("Failed to prepare inserted message query.", format!("{err:?}"))
+        })?;
     let inserted = stmt
         .query_row((id,), |row| {
             Ok(ChatMessage {
@@ -253,15 +252,44 @@ pub async fn insert_message(
     Ok(inserted)
 }
 
-pub async fn delete_message_by_id(
+pub async fn insert_message(
     app_ctx: &web::Data<AppCtx>,
     room_slug: &str,
+    sender_id: &str,
+    sender_name: &str,
+    body: &str,
+) -> ChatResult<ChatMessage> {
+    let room = room_slug.trim();
+    if room.is_empty() {
+        return Err(ChatError::validation("room slug is required"));
+    }
+    let pool = app_ctx.pool.clone();
+    let room_slug = room.to_string();
+    let conn = web::block(move || pool.get())
+        .await
+        .map_err(|err| ChatError::internal("DB worker failure.", format!("{err:?}")))?
+        .map_err(|err| {
+            ChatError::internal("Failed to acquire DB connection.", format!("{err:?}"))
+        })?;
+    let room_db_id: i64 = conn
+        .query_row(
+            format!("SELECT id FROM {CHAT_ROOMS_TABLE} WHERE slug = ?1").as_str(),
+            (&room_slug,),
+            |row| row.get(0),
+        )
+        .map_err(|_| ChatError::validation("room slug is required"))?;
+    drop(conn);
+    insert_message_by_room_id(app_ctx, room_db_id, sender_id, sender_name, body).await
+}
+
+pub async fn delete_message_by_id(
+    app_ctx: &web::Data<AppCtx>,
+    room_id: i64,
     message_id: i64,
     sender_id: &str,
 ) -> ChatResult<bool> {
-    let room = room_slug.trim();
-    if room.is_empty() {
-        return Err(ChatError::validation("room id is required"));
+    if room_id <= 0 {
+        return Err(ChatError::validation("room id must be positive"));
     }
     if message_id <= 0 {
         return Err(ChatError::validation("message id must be positive"));
@@ -271,7 +299,6 @@ pub async fn delete_message_by_id(
         return Err(ChatError::validation("sender id is required"));
     }
     let pool = app_ctx.pool.clone();
-    let room_slug = room.to_string();
     let sender_id = sender.to_string();
     let conn = web::block(move || pool.get())
         .await
@@ -286,28 +313,26 @@ pub async fn delete_message_by_id(
             format!(
                 "DELETE FROM {CHAT_MESSAGES_TABLE}
                  WHERE id = ?1
-                   AND room_id = (SELECT id FROM {CHAT_ROOMS_TABLE} WHERE slug = ?2 LIMIT 1)
+                   AND room_id = ?2
                    AND sender_id = ?3"
             )
             .as_str(),
-            (message_id, room_slug, sender_id),
+            (message_id, room_id, sender_id),
         )
         .map_err(|err| ChatError::internal("Failed to delete message.", format!("{err:?}")))?;
     Ok(affected > 0)
 }
 
-pub async fn get_recent_messages(
+pub async fn get_recent_messages_by_room_id(
     app_ctx: &web::Data<AppCtx>,
-    room_slug: &str,
+    room_id: i64,
     limit: Option<usize>,
 ) -> ChatResult<Vec<ChatMessage>> {
-    let room = room_slug.trim();
-    if room.is_empty() {
-        return Err(ChatError::validation("room id is required"));
+    if room_id <= 0 {
+        return Err(ChatError::validation("room id must be positive"));
     }
     let query_limit = limit.unwrap_or(HISTORY_LIMIT).max(1).min(HISTORY_LIMIT) as i64;
     let pool = app_ctx.pool.clone();
-    let room_slug = room.to_string();
     let conn = web::block(move || pool.get())
         .await
         .map_err(|err| ChatError::internal("DB worker failure.", format!("{err:?}")))?
@@ -319,11 +344,10 @@ pub async fn get_recent_messages(
     let mut stmt = conn
         .prepare(
             format!(
-                "SELECT m.id, r.slug as room_id, m.sender_id, m.sender_name, m.body, datetime(m.created_at) as created_at
-                FROM {CHAT_MESSAGES_TABLE} m
-                JOIN {CHAT_ROOMS_TABLE} r ON r.id = m.room_id
-                WHERE r.slug = ?1
-                ORDER BY m.id DESC
+                "SELECT id, room_id, sender_id, sender_name, body, datetime(created_at) as created_at
+                FROM {CHAT_MESSAGES_TABLE}
+                WHERE room_id = ?1
+                ORDER BY id DESC
                 LIMIT ?2"
             )
             .as_str(),
@@ -331,7 +355,7 @@ pub async fn get_recent_messages(
         .map_err(|err| ChatError::internal("Failed to prepare history query.", format!("{err:?}")))?;
 
     let mut rows: Vec<ChatMessage> = stmt
-        .query_map((room_slug, query_limit), |row| {
+        .query_map((room_id, query_limit), |row| {
             Ok(ChatMessage {
                 id: row.get("id")?,
                 room_id: row.get("room_id")?,
@@ -345,7 +369,6 @@ pub async fn get_recent_messages(
         .and_then(Iterator::collect::<Result<Vec<_>, _>>)
         .map_err(|err| ChatError::internal("Failed to load history.", format!("{err:?}")))?;
 
-    // Batch-fetch attachment metadata for all loaded messages.
     if !rows.is_empty() {
         let ids: Vec<i64> = rows.iter().map(|m| m.id).collect();
         let mut att_map = get_attachments_for_messages(&conn, &ids).map_err(|err| {
@@ -360,6 +383,37 @@ pub async fn get_recent_messages(
 
     rows.reverse();
     Ok(rows)
+}
+
+#[allow(dead_code)]
+pub async fn get_recent_messages(
+    app_ctx: &web::Data<AppCtx>,
+    room_slug: &str,
+    limit: Option<usize>,
+) -> ChatResult<Vec<ChatMessage>> {
+    let room = room_slug.trim();
+    if room.is_empty() {
+        return Err(ChatError::validation("room slug is required"));
+    }
+    let pool = app_ctx.pool.clone();
+    let room_slug = room.to_string();
+    let conn = web::block(move || pool.get())
+        .await
+        .map_err(|err| ChatError::internal("DB worker failure.", format!("{err:?}")))?
+        .map_err(|err| {
+            ChatError::internal("Failed to acquire DB connection.", format!("{err:?}"))
+        })?;
+    let room_db_id: Option<i64> = rusqlite::OptionalExtension::optional(conn.query_row(
+        format!("SELECT id FROM {CHAT_ROOMS_TABLE} WHERE slug = ?1").as_str(),
+        (&room_slug,),
+        |row| row.get(0),
+    ))
+    .map_err(|err| ChatError::internal("Failed to resolve room id.", format!("{err:?}")))?;
+    drop(conn);
+    let Some(room_id) = room_db_id else {
+        return Ok(vec![]);
+    };
+    get_recent_messages_by_room_id(app_ctx, room_id, limit).await
 }
 
 #[cfg(test)]
@@ -530,19 +584,19 @@ mod tests {
     #[actix_web::test]
     async fn delete_message_by_id_removes_target_message() {
         let ctx = setup_ctx();
-        create_room_if_not_exists(&ctx, "general")
+        let room_id = create_room_if_not_exists(&ctx, "general")
             .await
             .expect("room create should succeed");
-        let inserted = insert_message(&ctx, "general", "u1", "alice", "to delete")
+        let inserted = insert_message_by_room_id(&ctx, room_id, "u1", "alice", "to delete")
             .await
             .expect("insert should succeed");
 
-        let deleted = delete_message_by_id(&ctx, "general", inserted.id, "u1")
+        let deleted = delete_message_by_id(&ctx, room_id, inserted.id, "u1")
             .await
             .expect("delete should succeed");
         assert!(deleted);
 
-        let messages = get_recent_messages(&ctx, "general", Some(10))
+        let messages = get_recent_messages_by_room_id(&ctx, room_id, Some(10))
             .await
             .expect("query should succeed");
         assert!(messages.is_empty());
@@ -551,22 +605,22 @@ mod tests {
     #[actix_web::test]
     async fn delete_message_by_id_does_not_delete_message_from_other_room() {
         let ctx = setup_ctx();
-        create_room_if_not_exists(&ctx, "room-a")
+        let room_a_id = create_room_if_not_exists(&ctx, "room-a")
             .await
             .expect("room-a create should succeed");
-        create_room_if_not_exists(&ctx, "room-b")
+        let room_b_id = create_room_if_not_exists(&ctx, "room-b")
             .await
             .expect("room-b create should succeed");
-        let inserted = insert_message(&ctx, "room-a", "u1", "alice", "protected")
+        let inserted = insert_message_by_room_id(&ctx, room_a_id, "u1", "alice", "protected")
             .await
             .expect("insert should succeed");
 
-        let deleted = delete_message_by_id(&ctx, "room-b", inserted.id, "u1")
+        let deleted = delete_message_by_id(&ctx, room_b_id, inserted.id, "u1")
             .await
             .expect("delete should succeed");
         assert!(!deleted);
 
-        let room_a_messages = get_recent_messages(&ctx, "room-a", Some(10))
+        let room_a_messages = get_recent_messages_by_room_id(&ctx, room_a_id, Some(10))
             .await
             .expect("query should succeed");
         assert_eq!(room_a_messages.len(), 1);
@@ -576,19 +630,19 @@ mod tests {
     #[actix_web::test]
     async fn delete_message_by_id_does_not_delete_message_from_other_sender() {
         let ctx = setup_ctx();
-        create_room_if_not_exists(&ctx, "general")
+        let room_id = create_room_if_not_exists(&ctx, "general")
             .await
             .expect("room create should succeed");
-        let inserted = insert_message(&ctx, "general", "u1", "alice", "alice message")
+        let inserted = insert_message_by_room_id(&ctx, room_id, "u1", "alice", "alice message")
             .await
             .expect("insert should succeed");
 
-        let deleted = delete_message_by_id(&ctx, "general", inserted.id, "u2")
+        let deleted = delete_message_by_id(&ctx, room_id, inserted.id, "u2")
             .await
             .expect("delete should succeed");
         assert!(!deleted);
 
-        let messages = get_recent_messages(&ctx, "general", Some(10))
+        let messages = get_recent_messages_by_room_id(&ctx, room_id, Some(10))
             .await
             .expect("query should succeed");
         assert_eq!(messages.len(), 1);

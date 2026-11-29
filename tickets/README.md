@@ -35,11 +35,28 @@ Compression is independent of the paid-chat deployment blockers.
 
 See the [localization backlog](i18n/README.md) for scope and SEO/metadata acceptance.
 
+## Direct 1-on-1 Calls & User-Scoped WebSocket
+
+| Ticket | Priority | Work | Status |
+| --- | --- | --- | --- |
+| [CALL-10](calls/CALL-10-user-scoped-ws-and-registry.md) | P0 | Flexible room-less user-scoped WebSocket (`GET /ws/chat`) & `UserConnectionRegistry` | Completed |
+| [CALL-20](calls/CALL-20-per-user-storage-quotas-and-room-model.md) | P0 | Per-user storage quotas, eviction & open/closed (`public`/`private`) room schema | Planned |
+| [CALL-30](calls/CALL-30-direct-rooms-and-acl.md) | P0 | Ownerless private 1-on-1 room creation & closed-room ACL enforcement | Planned |
+| [CALL-40](calls/CALL-40-call-signaling-protobuf-contract.md) | P1 | Call signaling Protobuf contract (`contracts/chat/chat.proto`) & codegen | Planned |
+| [CALL-50](calls/CALL-50-server-call-state-machine.md) | P1 | Server call state machine (`CallRegistry`) | Planned |
+| [CALL-60](calls/CALL-60-browser-call-client-and-ui.md) | P1 | Persistent `/ws/chat` on `/chat` + outgoing & incoming call UI | Planned |
+| [CALL-70](calls/CALL-70-seamless-room-entry-and-auto-voice.md) | P1 | Seamless 1-on-1 room entry, auto-join voice & autoplay fallback | Planned |
+| [CALL-80](calls/CALL-80-e2e-direct-call-verification.md) | P2 | Two-browser E2E tests for 1-on-1 calls, room-less WS & direct-room ACL | Planned |
+| [CALL-90](calls/CALL-90-multi-room-multiplexed-voice.md) | P2 | Multi-room multiplexed GStreamer voice engine (1 stream per user) & per-room mute | Planned |
+
+See the [direct calls backlog](calls/README.md) for execution order, dependencies, and key design decisions.
+
 ## Existing Backlogs
 
 - [Chat MVP](chat-mvp/README.md)
 - [Wallet authentication and paid access](auth/README.md)
 - [Attachments](assets/README.md)
 - [Voice](video/README.md)
+- [Direct 1-on-1 calls](calls/README.md)
 - [End-to-end encryption](e2ee/README.md)
 - [Client error telemetry](telemetry/README.md)

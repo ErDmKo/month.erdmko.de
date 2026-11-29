@@ -32,7 +32,10 @@ impl RoomPipeline {
 
     /// Add a new participant: build their elements, then mix-minus-link them
     /// with every already-connected participant in both directions.
-    pub fn add_participant(&mut self, peer_id: &str) -> ParticipantPipeline {
+    pub fn add_participant(
+        &mut self,
+        peer_id: &str,
+    ) -> Result<ParticipantPipeline, gstreamer::glib::BoolError> {
         self.add_participant_inner(peer_id, true)
     }
 
@@ -40,7 +43,10 @@ impl RoomPipeline {
     /// join diagnostic tone. Tests that assert on routed audio use this so a
     /// participant's own tone cannot mask a missing upstream path.
     #[cfg(test)]
-    pub fn add_participant_without_tone(&mut self, peer_id: &str) -> ParticipantPipeline {
+    pub fn add_participant_without_tone(
+        &mut self,
+        peer_id: &str,
+    ) -> Result<ParticipantPipeline, gstreamer::glib::BoolError> {
         self.add_participant_inner(peer_id, false)
     }
 
@@ -48,9 +54,13 @@ impl RoomPipeline {
         &mut self,
         peer_id: &str,
         diagnostic_tone: bool,
-    ) -> ParticipantPipeline {
-        let new_participant = ParticipantPipeline::new(&self.pipeline, peer_id)
-            .expect("failed to build participant GStreamer pipeline");
+    ) -> Result<ParticipantPipeline, gstreamer::glib::BoolError> {
+        if self.participants.contains_key(peer_id) {
+            return Err(gstreamer::glib::bool_error!(
+                "participant {peer_id} already exists in room pipeline"
+            ));
+        }
+        let new_participant = ParticipantPipeline::new(&self.pipeline, peer_id)?;
 
         for (other_id, other) in self.participants.iter() {
             // new participant's audio -> other's mixer
@@ -119,7 +129,7 @@ impl RoomPipeline {
             );
         }
 
-        new_participant
+        Ok(new_participant)
     }
 
     /// Remove a participant: unlink all mix-minus pads, drain and tear down
@@ -253,8 +263,8 @@ mod tests {
     fn two_participant_pipeline_routes_audio() {
         crate::voice::init();
         let mut room = RoomPipeline::new();
-        room.add_participant("A");
-        room.add_participant("B");
+        room.add_participant("A").unwrap();
+        room.add_participant("B").unwrap();
 
         let packets = make_opus_rtp_packets(30);
         for packet in &packets {
@@ -285,7 +295,7 @@ mod tests {
         // Disable the join tone for this test: B's own diagnostic tone would
         // otherwise satisfy the appsink assertion even if A's audio never
         // arrived. Production joins keep the tone.
-        room.add_participant_without_tone("A");
+        room.add_participant_without_tone("A").unwrap();
 
         let packets = make_opus_rtp_packets(60);
         for packet in packets.iter().take(20) {
@@ -293,7 +303,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
 
-        room.add_participant_without_tone("B");
+        room.add_participant_without_tone("B").unwrap();
         for packet in packets.iter().skip(20) {
             room.push_rtp("A", packet);
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -320,8 +330,8 @@ mod tests {
     fn add_then_remove_participant_keeps_pipeline_playing() {
         crate::voice::init();
         let mut room = RoomPipeline::new();
-        room.add_participant("A");
-        room.add_participant("B");
+        room.add_participant("A").unwrap();
+        room.add_participant("B").unwrap();
         room.remove_participant("A");
 
         // Block until any pending async state change settles.
@@ -330,10 +340,19 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_peer_id_returns_error_without_panicking() {
+        crate::voice::init();
+        let mut room = RoomPipeline::new();
+        room.add_participant("A").unwrap();
+        assert!(room.add_participant("A").is_err());
+        assert!(room.get_participant("A").is_some());
+    }
+
+    #[test]
     fn push_rtp_with_malformed_bytes_does_not_panic() {
         crate::voice::init();
         let mut room = RoomPipeline::new();
-        room.add_participant("A");
+        room.add_participant("A").unwrap();
         room.push_rtp("A", &[0xFF, 0x00, 0x01, 0x02]);
         // Also verify pushing to an unknown participant is a safe no-op.
         room.push_rtp("does-not-exist", &[0x00]);
@@ -343,9 +362,9 @@ mod tests {
     fn remove_participant_under_active_streaming_does_not_deadlock() {
         crate::voice::init();
         let mut room = RoomPipeline::new();
-        room.add_participant("A");
-        room.add_participant("B");
-        room.add_participant("C");
+        room.add_participant("A").unwrap();
+        room.add_participant("B").unwrap();
+        room.add_participant("C").unwrap();
 
         let packets = make_opus_rtp_packets(20);
         for packet in &packets {

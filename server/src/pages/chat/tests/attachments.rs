@@ -6,19 +6,20 @@ use rand::random;
 async fn upload_happy_path() {
     let ctx = setup_ctx();
     let room = format!("room-{}", random::<u64>());
+    let (addr, handle) = spawn_server!(ctx);
     chat_db::create_room_if_not_exists(&ctx, &room)
         .await
         .unwrap();
-    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_label("alice"), "alice", "hi")
+    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_addr(addr, "alice"), "alice", "hi")
         .await
         .unwrap();
-    let (addr, handle) = spawn_server!(ctx);
-    let mut ws = ws_join!(addr, room, "alice");
+    let (mut ws, room_id) = ws_join!(addr, room, "alice");
 
     let file_data = b"hello upload world";
     ws.send(awc::ws::Message::Binary(
         encode_upload_start(
             "up-1",
+            room_id,
             msg.id,
             "test.txt",
             file_data.len() as u32,
@@ -60,6 +61,7 @@ async fn upload_happy_path() {
         _ => unreachable!(),
     };
     assert_eq!(d.filename, "test.txt");
+    assert_eq!(d.room_id, room_id);
     assert!(d.attachment_id > 0);
 
     handle.stop(true).await;
@@ -93,10 +95,10 @@ async fn download_happy_path() {
     };
 
     let (addr, handle) = spawn_server!(ctx);
-    let mut ws = ws_join!(addr, room, "alice");
+    let (mut ws, room_id) = ws_join!(addr, room, "alice");
 
     ws.send(awc::ws::Message::Binary(
-        encode_download_request("dl-1", attachment_id).into(),
+        encode_download_request("dl-1", room_id, attachment_id).into(),
     ))
     .await
     .unwrap();
@@ -143,17 +145,25 @@ async fn download_happy_path() {
 async fn upload_out_of_order_chunk() {
     let ctx = setup_ctx();
     let room = format!("room-{}", random::<u64>());
+    let (addr, handle) = spawn_server!(ctx);
     chat_db::create_room_if_not_exists(&ctx, &room)
         .await
         .unwrap();
-    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_label("alice"), "alice", "hi")
+    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_addr(addr, "alice"), "alice", "hi")
         .await
         .unwrap();
-    let (addr, handle) = spawn_server!(ctx);
-    let mut ws = ws_join!(addr, room, "alice");
+    let (mut ws, room_id) = ws_join!(addr, room, "alice");
 
     ws.send(awc::ws::Message::Binary(
-        encode_upload_start("up-oo", msg.id, "f.bin", 10, "application/octet-stream").into(),
+        encode_upload_start(
+            "up-oo",
+            room_id,
+            msg.id,
+            "f.bin",
+            10,
+            "application/octet-stream",
+        )
+        .into(),
     ))
     .await
     .unwrap();
@@ -187,17 +197,25 @@ async fn upload_out_of_order_chunk() {
 async fn upload_early_end() {
     let ctx = setup_ctx();
     let room = format!("room-{}", random::<u64>());
+    let (addr, handle) = spawn_server!(ctx);
     chat_db::create_room_if_not_exists(&ctx, &room)
         .await
         .unwrap();
-    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_label("alice"), "alice", "hi")
+    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_addr(addr, "alice"), "alice", "hi")
         .await
         .unwrap();
-    let (addr, handle) = spawn_server!(ctx);
-    let mut ws = ws_join!(addr, room, "alice");
+    let (mut ws, room_id) = ws_join!(addr, room, "alice");
 
     ws.send(awc::ws::Message::Binary(
-        encode_upload_start("up-early", msg.id, "f.bin", 10, "application/octet-stream").into(),
+        encode_upload_start(
+            "up-early",
+            room_id,
+            msg.id,
+            "f.bin",
+            10,
+            "application/octet-stream",
+        )
+        .into(),
     ))
     .await
     .unwrap();
@@ -237,7 +255,7 @@ async fn upload_unknown_id() {
     let ctx = setup_ctx();
     let room = format!("room-{}", random::<u64>());
     let (addr, handle) = spawn_server!(ctx);
-    let mut ws = ws_join!(addr, room, "alice");
+    let (mut ws, _) = ws_join!(addr, room, "alice");
 
     ws.send(awc::ws::Message::Binary(
         encode_upload_chunk_frame(9999, 0, b"data").into(),
@@ -259,19 +277,20 @@ async fn upload_unknown_id() {
 async fn upload_session_limit() {
     let ctx = setup_ctx();
     let room = format!("room-{}", random::<u64>());
+    let (addr, handle) = spawn_server!(ctx);
     chat_db::create_room_if_not_exists(&ctx, &room)
         .await
         .unwrap();
-    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_label("alice"), "alice", "hi")
+    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_addr(addr, "alice"), "alice", "hi")
         .await
         .unwrap();
-    let (addr, handle) = spawn_server!(ctx);
-    let mut ws = ws_join!(addr, room, "alice");
+    let (mut ws, room_id) = ws_join!(addr, room, "alice");
 
     for i in 0..crate::attachments::MAX_PENDING_UPLOADS_PER_SESSION {
         ws.send(awc::ws::Message::Binary(
             encode_upload_start(
                 &format!("up-{i}"),
+                room_id,
                 msg.id,
                 "f.bin",
                 5,
@@ -290,7 +309,15 @@ async fn upload_session_limit() {
     }
 
     ws.send(awc::ws::Message::Binary(
-        encode_upload_start("up-limit", msg.id, "f.bin", 5, "application/octet-stream").into(),
+        encode_upload_start(
+            "up-limit",
+            room_id,
+            msg.id,
+            "f.bin",
+            5,
+            "application/octet-stream",
+        )
+        .into(),
     ))
     .await
     .unwrap();
@@ -336,10 +363,10 @@ async fn download_wrong_room() {
     };
 
     let (addr, handle) = spawn_server!(ctx);
-    let mut ws = ws_join!(addr, room_b, "bob");
+    let (mut ws, room_b_id) = ws_join!(addr, room_b, "bob");
 
     ws.send(awc::ws::Message::Binary(
-        encode_download_request("dl-scope", attachment_id).into(),
+        encode_download_request("dl-scope", room_b_id, attachment_id).into(),
     ))
     .await
     .unwrap();
@@ -358,18 +385,26 @@ async fn download_wrong_room() {
 async fn disconnect_cancels_upload() {
     let ctx = setup_ctx();
     let room = format!("room-{}", random::<u64>());
+    let (addr, handle) = spawn_server!(ctx.clone());
     chat_db::create_room_if_not_exists(&ctx, &room)
         .await
         .unwrap();
-    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_label("alice"), "alice", "hi")
+    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_addr(addr, "alice"), "alice", "hi")
         .await
         .unwrap();
-    let (addr, handle) = spawn_server!(ctx.clone());
 
     {
-        let mut ws = ws_join!(addr, room, "alice");
+        let (mut ws, room_id) = ws_join!(addr, room, "alice");
         ws.send(awc::ws::Message::Binary(
-            encode_upload_start("up-dc", msg.id, "f.bin", 10, "application/octet-stream").into(),
+            encode_upload_start(
+                "up-dc",
+                room_id,
+                msg.id,
+                "f.bin",
+                10,
+                "application/octet-stream",
+            )
+            .into(),
         ))
         .await
         .unwrap();
@@ -379,7 +414,6 @@ async fn disconnect_cancels_upload() {
         .await
         .expect("upload_ready");
         assert!(matches!(r, server_frame::Payload::UploadReady(_)));
-        // drop ws without upload_end
     }
 
     actix_web::rt::time::sleep(Duration::from_millis(200)).await;
@@ -404,20 +438,21 @@ async fn disconnect_cancels_upload() {
 async fn upload_done_broadcast() {
     let ctx = setup_ctx();
     let room = format!("room-{}", random::<u64>());
+    let (addr, handle) = spawn_server!(ctx);
     chat_db::create_room_if_not_exists(&ctx, &room)
         .await
         .unwrap();
-    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_label("alice"), "alice", "hi")
+    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_addr(addr, "alice"), "alice", "hi")
         .await
         .unwrap();
-    let (addr, handle) = spawn_server!(ctx);
-    let mut ws1 = ws_join!(addr, room, "alice");
-    let mut ws2 = ws_join!(addr, room, "bob");
+    let (mut ws1, room_id) = ws_join!(addr, room, "alice");
+    let (mut ws2, _) = ws_join!(addr, room, "bob");
 
     let file_data = b"broadcast test";
     ws1.send(awc::ws::Message::Binary(
         encode_upload_start(
             "up-bc",
+            room_id,
             msg.id,
             "bc.txt",
             file_data.len() as u32,
@@ -477,18 +512,19 @@ async fn upload_done_broadcast() {
 async fn upload_start_rejects_oversized_size() {
     let ctx = setup_ctx();
     let room = format!("room-{}", random::<u64>());
+    let (addr, handle) = spawn_server!(ctx);
     chat_db::create_room_if_not_exists(&ctx, &room)
         .await
         .unwrap();
-    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_label("alice"), "alice", "hi")
+    let msg = chat_db::insert_message(&ctx, &room, &wallet_for_addr(addr, "alice"), "alice", "hi")
         .await
         .unwrap();
-    let (addr, handle) = spawn_server!(ctx);
-    let mut ws = ws_join!(addr, room, "alice");
+    let (mut ws, room_id) = ws_join!(addr, room, "alice");
 
     ws.send(awc::ws::Message::Binary(
         encode_upload_start(
             "up-big",
+            room_id,
             msg.id,
             "big.bin",
             (crate::attachments::MAX_ATTACHMENT_SIZE_BYTES + 1) as u32,
@@ -513,10 +549,11 @@ async fn upload_start_rejects_oversized_size() {
 async fn unjoined_client_cannot_download_or_upload_attachments() {
     let ctx = setup_ctx();
     let room = format!("room-{}", random::<u64>());
-    chat_db::create_room_if_not_exists(&ctx, &room)
+    let room_id = chat_db::create_room_if_not_exists(&ctx, &room)
         .await
         .unwrap();
-    let wallet_alice = wallet_for_label("alice");
+    let (addr, handle) = spawn_server!(ctx.clone());
+    let wallet_alice = wallet_for_addr(addr, "alice");
     let msg = chat_db::insert_message(&ctx, &room, &wallet_alice, "alice", "hi")
         .await
         .unwrap();
@@ -535,37 +572,33 @@ async fn unjoined_client_cannot_download_or_upload_attachments() {
         .id
     };
 
-    let (addr, handle) = spawn_server!(ctx.clone());
-    let cookie = issue_test_session_cookie(&ctx, &wallet_alice, true);
+    let cookie = issue_test_session_cookie_with_nickname(&ctx, &wallet_alice, true, Some("alice"));
     let (_resp, mut ws_unjoined) = awc::Client::new()
-        .ws(format!("ws://{}/ws/chat/{}", addr, room))
+        .ws(format!("ws://{}/ws/chat", addr))
         .set_header("Origin", "http://localhost:8080")
         .set_header("Cookie", cookie)
         .connect()
         .await
         .unwrap();
 
-    // 1. Unjoined client requests download -> VALIDATION_ERROR
     ws_unjoined
         .send(awc::ws::Message::Binary(
-            encode_download_request("dl-unjoined", attachment_id).into(),
+            encode_download_request("dl-unjoined", room_id, attachment_id).into(),
         ))
         .await
         .unwrap();
     let dl_err = unwrap_error(read_next_binary(&mut ws_unjoined).await);
-    assert_eq!(dl_err.code, "VALIDATION_ERROR");
+    assert_eq!(dl_err.code, "NOT_IN_ROOM");
 
-    // 2. Unjoined client requests upload_start -> VALIDATION_ERROR
     ws_unjoined
         .send(awc::ws::Message::Binary(
-            encode_upload_start("up-unjoined", msg.id, "f.txt", 4, "text/plain").into(),
+            encode_upload_start("up-unjoined", room_id, msg.id, "f.txt", 4, "text/plain").into(),
         ))
         .await
         .unwrap();
     let up_err = unwrap_error(read_next_binary(&mut ws_unjoined).await);
-    assert_eq!(up_err.code, "VALIDATION_ERROR");
+    assert_eq!(up_err.code, "NOT_IN_ROOM");
 
-    // 3. Unjoined client sends upload_chunk -> VALIDATION_ERROR
     ws_unjoined
         .send(awc::ws::Message::Binary(
             encode_upload_chunk_frame(1, 0, b"test").into(),
@@ -573,9 +606,8 @@ async fn unjoined_client_cannot_download_or_upload_attachments() {
         .await
         .unwrap();
     let chunk_err = unwrap_error(read_next_binary(&mut ws_unjoined).await);
-    assert_eq!(chunk_err.code, "VALIDATION_ERROR");
+    assert_eq!(chunk_err.code, "NOT_IN_ROOM");
 
-    // 4. Unjoined client sends upload_end -> VALIDATION_ERROR
     ws_unjoined
         .send(awc::ws::Message::Binary(
             encode_upload_end("up-unjoined", 1).into(),
@@ -583,7 +615,7 @@ async fn unjoined_client_cannot_download_or_upload_attachments() {
         .await
         .unwrap();
     let end_err = unwrap_error(read_next_binary(&mut ws_unjoined).await);
-    assert_eq!(end_err.code, "VALIDATION_ERROR");
+    assert_eq!(end_err.code, "NOT_IN_ROOM");
 
     handle.stop(true).await;
 }
@@ -600,33 +632,49 @@ async fn wallet_cannot_upload_attachment_to_another_wallets_message_or_wrong_roo
         .await
         .unwrap();
 
-    let alice_msg =
-        chat_db::insert_message(&ctx, &room_a, &wallet_for_label("alice"), "alice", "hi")
-            .await
-            .unwrap();
-    let bob_other_room_msg =
-        chat_db::insert_message(&ctx, &room_b, &wallet_for_label("bob"), "bob", "hi in b")
-            .await
-            .unwrap();
-
     let (addr, handle) = spawn_server!(ctx);
-    let mut ws_bob = ws_join!(addr, room_a, "bob");
+    let alice_msg = chat_db::insert_message(
+        &ctx,
+        &room_a,
+        &wallet_for_addr(addr, "alice"),
+        "alice",
+        "hi",
+    )
+    .await
+    .unwrap();
+    let bob_other_room_msg = chat_db::insert_message(
+        &ctx,
+        &room_b,
+        &wallet_for_addr(addr, "bob"),
+        "bob",
+        "hi in b",
+    )
+    .await
+    .unwrap();
+    let (mut ws_bob, room_a_id) = ws_join!(addr, room_a, "bob");
 
-    // 1. Bob tries to attach a file to Alice's message in room_a -> VALIDATION_ERROR
     ws_bob
         .send(awc::ws::Message::Binary(
-            encode_upload_start("up-steal", alice_msg.id, "evil.txt", 4, "text/plain").into(),
+            encode_upload_start(
+                "up-steal",
+                room_a_id,
+                alice_msg.id,
+                "evil.txt",
+                4,
+                "text/plain",
+            )
+            .into(),
         ))
         .await
         .unwrap();
     let err1 = unwrap_error(read_next_binary(&mut ws_bob).await);
     assert_eq!(err1.code, "VALIDATION_ERROR");
 
-    // 2. Bob tries to attach a file to his own message from room_b while in room_a -> VALIDATION_ERROR
     ws_bob
         .send(awc::ws::Message::Binary(
             encode_upload_start(
                 "up-wrong-room",
+                room_a_id,
                 bob_other_room_msg.id,
                 "cross.txt",
                 4,
@@ -649,7 +697,8 @@ async fn direct_requests_fail_when_session_token_revoked_or_paid_access_expired(
     chat_db::create_room_if_not_exists(&ctx, &room)
         .await
         .unwrap();
-    let wallet_alice = wallet_for_label("alice");
+    let (addr, handle) = spawn_server!(ctx.clone());
+    let wallet_alice = wallet_for_addr(addr, "alice");
     let msg = chat_db::insert_message(&ctx, &room, &wallet_alice, "alice", "hi")
         .await
         .unwrap();
@@ -668,11 +717,9 @@ async fn direct_requests_fail_when_session_token_revoked_or_paid_access_expired(
         .id
     };
 
-    let (addr, handle) = spawn_server!(ctx.clone());
-    let mut ws_alice = ws_join!(addr, room, "alice");
-    let mut ws_bob = ws_join!(addr, room, "bob");
+    let (mut ws_alice, room_id) = ws_join!(addr, room, "alice");
+    let (mut ws_bob, _) = ws_join!(addr, room, "bob");
 
-    // 1. Expire Alice's paid access while socket is open and joined -> DownloadRequest fails with PAYMENT_REQUIRED and closes socket
     {
         let conn = ctx.pool.get().unwrap();
         let past_ts = chrono::Utc::now().timestamp() - 10;
@@ -689,7 +736,7 @@ async fn direct_requests_fail_when_session_token_revoked_or_paid_access_expired(
 
     ws_alice
         .send(awc::ws::Message::Binary(
-            encode_download_request("dl-exp", attachment_id).into(),
+            encode_download_request("dl-exp", room_id, attachment_id).into(),
         ))
         .await
         .unwrap();
@@ -698,8 +745,7 @@ async fn direct_requests_fail_when_session_token_revoked_or_paid_access_expired(
         "PAYMENT_REQUIRED"
     );
 
-    // 2. Revoke Bob's session token while socket is open and joined -> DownloadRequest fails with UNAUTHORIZED and closes socket
-    let wallet_bob = wallet_for_label("bob");
+    let wallet_bob = wallet_for_addr(addr, "bob");
     {
         let conn = ctx.pool.get().unwrap();
         conn.execute(
@@ -715,7 +761,7 @@ async fn direct_requests_fail_when_session_token_revoked_or_paid_access_expired(
 
     ws_bob
         .send(awc::ws::Message::Binary(
-            encode_download_request("dl-revoked", attachment_id).into(),
+            encode_download_request("dl-revoked", room_id, attachment_id).into(),
         ))
         .await
         .unwrap();

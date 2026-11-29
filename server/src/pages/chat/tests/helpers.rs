@@ -10,9 +10,9 @@ pub(super) use std::path::PathBuf;
 pub(super) use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::generated::chat::{
-    ClientDelete, ClientDownloadRequest, ClientFrame, ClientJoin, ClientMessage, ClientPing,
-    ClientUploadEnd, ClientUploadStart, ClientVoiceIce, ClientVoiceJoin, ClientVoiceLeave,
-    ClientVoiceOffer, ServerFrame, UploadChunk, client_frame, server_frame,
+    ClientDelete, ClientDownloadRequest, ClientFrame, ClientJoin, ClientLeaveRoom, ClientMessage,
+    ClientPing, ClientUploadEnd, ClientUploadStart, ClientVoiceIce, ClientVoiceJoin,
+    ClientVoiceLeave, ClientVoiceOffer, ServerFrame, UploadChunk, client_frame, server_frame,
 };
 
 // ── DB / server setup ─────────────────────────────────────────────────────────
@@ -34,11 +34,14 @@ pub(super) fn setup_ctx() -> actix_web::web::Data<crate::app::AppCtx> {
         pool,
         css: serde_json::Value::Object(serde_json::Map::new()),
     });
-    prepare_chat_schema(&ctx);
+    prepare_chat_schema(&ctx, (count as i64 + 1) * 1000);
     ctx
 }
 
-pub(super) fn prepare_chat_schema(ctx: &actix_web::web::Data<crate::app::AppCtx>) {
+pub(super) fn prepare_chat_schema(
+    ctx: &actix_web::web::Data<crate::app::AppCtx>,
+    room_id_base: i64,
+) {
     let conn = ctx.pool.get().expect("pool connection should be available");
     conn.execute("PRAGMA foreign_keys = ON", ())
         .expect("foreign keys should be enabled");
@@ -86,6 +89,13 @@ pub(super) fn prepare_chat_schema(ctx: &actix_web::web::Data<crate::app::AppCtx>
     crate::attachments::db::init_attachments_schema(&conn)
         .expect("attachments schema should be initialized");
     crate::auth::db::init_auth_schema(&conn).expect("auth schema should be initialized");
+    // Isolate room_id sequences across parallel test DBs sharing process-wide
+    // CHAT_ROOMS / VOICE_REGISTRY / VOICE_GST registries.
+    conn.execute(
+        "INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES (?1, ?2)",
+        (chat_db::CHAT_ROOMS_TABLE, room_id_base),
+    )
+    .expect("sqlite_sequence should be seeded for test isolation");
 }
 
 static TEST_CTX_BY_ADDR: std::sync::LazyLock<
@@ -106,10 +116,19 @@ pub(super) fn wallet_for_label(label: &str) -> String {
     format!("0x{}", hex::encode(&hash[12..]))
 }
 
-pub(super) fn issue_test_session_cookie(
+pub(super) fn wallet_for_addr(addr: std::net::SocketAddr, label: &str) -> String {
+    wallet_for_label(&format!(
+        "{}:{}",
+        addr.port(),
+        label.trim().to_ascii_lowercase()
+    ))
+}
+
+pub(super) fn issue_test_session_cookie_with_nickname(
     ctx: &actix_web::web::Data<crate::app::AppCtx>,
     wallet_address: &str,
     paid: bool,
+    nickname: Option<&str>,
 ) -> String {
     static TX_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let now_unix = chrono::Utc::now().timestamp();
@@ -127,6 +146,10 @@ pub(super) fn issue_test_session_cookie(
         )
         .expect("test payment claim should succeed");
     }
+    if let Some(nick) = nickname {
+        crate::auth::db::set_wallet_nickname(&conn, wallet_address, nick, now_unix)
+            .expect("test wallet nickname should be set");
+    }
     let session = crate::auth::db::create_session(
         &conn,
         wallet_address,
@@ -137,6 +160,14 @@ pub(super) fn issue_test_session_cookie(
     format!("{}={}", crate::auth::SESSION_COOKIE_NAME, session.token)
 }
 
+pub(super) fn issue_test_session_cookie(
+    ctx: &actix_web::web::Data<crate::app::AppCtx>,
+    wallet_address: &str,
+    paid: bool,
+) -> String {
+    issue_test_session_cookie_with_nickname(ctx, wallet_address, paid, None)
+}
+
 pub(super) fn issue_paid_cookie_for_addr(addr: std::net::SocketAddr, nick: &str) -> String {
     let ctx = TEST_CTX_BY_ADDR
         .lock()
@@ -144,37 +175,50 @@ pub(super) fn issue_paid_cookie_for_addr(addr: std::net::SocketAddr, nick: &str)
         .get(&addr)
         .cloned()
         .expect("test context registered for server address");
-    let wallet = wallet_for_label(nick);
-    issue_test_session_cookie(&ctx, &wallet, true)
+    let norm_nick = nick.trim().to_ascii_lowercase();
+    let wallet = wallet_for_addr(addr, &norm_nick);
+    issue_test_session_cookie_with_nickname(&ctx, &wallet, true, Some(&norm_nick))
 }
 
 // ── ClientFrame encode ────────────────────────────────────────────────────────
 
-pub(super) fn encode_join(request_id: &str, nickname: &str) -> Vec<u8> {
+pub(super) fn encode_join(request_id: &str, room_slug: &str) -> Vec<u8> {
     ClientFrame {
         payload: Some(client_frame::Payload::Join(ClientJoin {
             request_id: request_id.to_string(),
-            nickname: nickname.to_string(),
+            room_slug: room_slug.to_string(),
         })),
     }
     .encode_to_vec()
 }
 
-pub(super) fn encode_message(request_id: &str, body: &str) -> Vec<u8> {
+pub(super) fn encode_leave_room(request_id: &str, room_id: i64) -> Vec<u8> {
+    ClientFrame {
+        payload: Some(client_frame::Payload::LeaveRoom(ClientLeaveRoom {
+            request_id: request_id.to_string(),
+            room_id,
+        })),
+    }
+    .encode_to_vec()
+}
+
+pub(super) fn encode_message(request_id: &str, room_id: i64, body: &str) -> Vec<u8> {
     ClientFrame {
         payload: Some(client_frame::Payload::Message(ClientMessage {
             request_id: request_id.to_string(),
             body: body.to_string(),
+            room_id,
         })),
     }
     .encode_to_vec()
 }
 
-pub(super) fn encode_delete(request_id: &str, message_id: i64) -> Vec<u8> {
+pub(super) fn encode_delete(request_id: &str, room_id: i64, message_id: i64) -> Vec<u8> {
     ClientFrame {
         payload: Some(client_frame::Payload::Delete(ClientDelete {
             request_id: request_id.to_string(),
             message_id,
+            room_id,
         })),
     }
     .encode_to_vec()
@@ -182,6 +226,7 @@ pub(super) fn encode_delete(request_id: &str, message_id: i64) -> Vec<u8> {
 
 pub(super) fn encode_upload_start(
     request_id: &str,
+    room_id: i64,
     message_id: i64,
     filename: &str,
     size: u32,
@@ -194,6 +239,7 @@ pub(super) fn encode_upload_start(
             filename: filename.to_string(),
             size,
             mime_type: mime_type.to_string(),
+            room_id,
         })),
     }
     .encode_to_vec()
@@ -220,31 +266,38 @@ pub(super) fn encode_upload_chunk_frame(upload_id: u32, index: u32, data: &[u8])
     .encode_to_vec()
 }
 
-pub(super) fn encode_download_request(request_id: &str, attachment_id: i64) -> Vec<u8> {
+pub(super) fn encode_download_request(
+    request_id: &str,
+    room_id: i64,
+    attachment_id: i64,
+) -> Vec<u8> {
     ClientFrame {
         payload: Some(client_frame::Payload::DownloadRequest(
             ClientDownloadRequest {
                 request_id: request_id.to_string(),
                 attachment_id,
+                room_id,
             },
         )),
     }
     .encode_to_vec()
 }
 
-pub(super) fn encode_voice_join(request_id: &str) -> Vec<u8> {
+pub(super) fn encode_voice_join(request_id: &str, room_id: i64) -> Vec<u8> {
     ClientFrame {
         payload: Some(client_frame::Payload::VoiceJoin(ClientVoiceJoin {
             request_id: request_id.to_string(),
+            room_id,
         })),
     }
     .encode_to_vec()
 }
 
-pub(super) fn encode_voice_leave(request_id: &str) -> Vec<u8> {
+pub(super) fn encode_voice_leave(request_id: &str, room_id: i64) -> Vec<u8> {
     ClientFrame {
         payload: Some(client_frame::Payload::VoiceLeave(ClientVoiceLeave {
             request_id: request_id.to_string(),
+            room_id,
         })),
     }
     .encode_to_vec()
@@ -377,20 +430,21 @@ macro_rules! ws_join {
         let norm_nick = ($nick).trim().to_ascii_lowercase();
         let cookie = issue_paid_cookie_for_addr($addr, &norm_nick);
         let (_r, mut ws) = awc::Client::new()
-            .ws(format!("ws://{}/ws/chat/{}", $addr, $room))
+            .ws(format!("ws://{}/ws/chat", $addr))
             .set_header("Origin", "http://localhost:8080")
             .set_header("Cookie", cookie)
             .connect()
             .await
             .unwrap();
-        ws.send(awc::ws::Message::Binary(
-            encode_join("j", &norm_nick).into(),
-        ))
-        .await
-        .unwrap();
-        let _ = read_next_binary(&mut ws).await; // joined
+        ws.send(awc::ws::Message::Binary(encode_join("j", &$room).into()))
+            .await
+            .unwrap();
+        let joined = match read_next_binary(&mut ws).await {
+            crate::generated::chat::server_frame::Payload::Joined(j) => j,
+            other => panic!("expected Joined frame, got {other:?}"),
+        };
         let _ = read_next_binary(&mut ws).await; // history
-        ws
+        (ws, joined.room_id)
     }};
 }
 pub(super) use ws_join;
