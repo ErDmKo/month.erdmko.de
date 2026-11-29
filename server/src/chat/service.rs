@@ -20,6 +20,7 @@ pub const MAX_NICKNAME_LEN: usize = 32;
 pub const MAX_ROOM_SLUG_LEN: usize = 64;
 pub const HISTORY_LIMIT: usize = 50;
 pub const WS_MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+pub const MAX_MESSAGES_BYTES_PER_USER: usize = 5 * 1024 * 1024;
 pub const MAX_MESSAGES_STORAGE_BYTES: usize = 100 * 1024 * 1024;
 pub const MAX_ROOMS_STORAGE_BYTES: usize = 1024 * 1024;
 pub const WS_FRAME_MAX_BYTES: usize = 64 * 1024;
@@ -240,7 +241,6 @@ impl<A: Actor> UserConnectionRegistry<A> {
         cloned
     }
 
-    #[allow(dead_code)]
     pub fn active_room_ids(&self) -> Vec<i64> {
         let mut state = self
             .state

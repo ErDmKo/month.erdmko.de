@@ -3,11 +3,12 @@ use std::time::Instant;
 
 use crate::app::AppCtx;
 use crate::attachments::db::{
-    AttachmentMeta, enforce_attachments_storage_limit, get_attachment_data, insert_attachment,
+    AttachmentMeta, enforce_attachments_storage_limit, enforce_user_attachments_storage_limit,
+    get_attachment_data, insert_attachment,
 };
 use crate::attachments::{
-    ATTACHMENT_CHUNK_SIZE, MAX_ATTACHMENTS_STORAGE_BYTES, MAX_PENDING_UPLOADS_PER_SESSION,
-    PENDING_UPLOAD_TTL,
+    ATTACHMENT_CHUNK_SIZE, MAX_ATTACHMENTS_BYTES_PER_USER, MAX_ATTACHMENTS_STORAGE_BYTES,
+    MAX_PENDING_UPLOADS_PER_SESSION, PENDING_UPLOAD_TTL,
 };
 use actix_web::web;
 
@@ -214,24 +215,27 @@ pub fn encode_download_chunk(attachment_id: i64, index: u32, data: &[u8]) -> Vec
 
 pub async fn persist_upload(
     app_ctx: &web::Data<AppCtx>,
+    sender_id: &str,
     pending: PendingUpload,
 ) -> rusqlite::Result<AttachmentMeta> {
     let pool = app_ctx.pool.clone();
+    let sender_id = sender_id.to_string();
     web::block(move || {
         let conn = pool
             .get()
             .map_err(|e| rusqlite::Error::InvalidParameterName(format!("pool error: {e:?}")))?;
-        conn.execute("PRAGMA foreign_keys = ON", ())
-            .map_err(|e| e)?;
+        conn.execute("PRAGMA foreign_keys = ON", ())?;
         let data: Vec<u8> = pending.chunks.into_iter().flatten().collect();
         let att = insert_attachment(
             &conn,
             pending.message_id,
+            &sender_id,
             &pending.filename,
             data.len() as i64,
             &pending.mime_type,
             &data,
         )?;
+        enforce_user_attachments_storage_limit(&conn, &sender_id, MAX_ATTACHMENTS_BYTES_PER_USER)?;
         enforce_attachments_storage_limit(&conn, MAX_ATTACHMENTS_STORAGE_BYTES)?;
         Ok(att.meta)
     })

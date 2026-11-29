@@ -43,49 +43,7 @@ pub(super) fn prepare_chat_schema(
     room_id_base: i64,
 ) {
     let conn = ctx.pool.get().expect("pool connection should be available");
-    conn.execute("PRAGMA foreign_keys = ON", ())
-        .expect("foreign keys should be enabled");
-    conn.execute(
-        format!(
-            "CREATE TABLE IF NOT EXISTS {} (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                slug TEXT NOT NULL UNIQUE,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )",
-            chat_db::CHAT_ROOMS_TABLE
-        )
-        .as_str(),
-        (),
-    )
-    .expect("rooms table should be created");
-    conn.execute(
-        format!(
-            "CREATE TABLE IF NOT EXISTS {} (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                room_id INTEGER NOT NULL,
-                sender_id TEXT NOT NULL,
-                sender_name TEXT NOT NULL,
-                body TEXT NOT NULL CHECK(length(body) <= {}),
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(room_id) REFERENCES {}(id) ON DELETE CASCADE
-            )",
-            chat_db::CHAT_MESSAGES_TABLE,
-            crate::chat::service::MAX_MESSAGE_LEN,
-            chat_db::CHAT_ROOMS_TABLE
-        )
-        .as_str(),
-        (),
-    )
-    .expect("messages table should be created");
-    conn.execute(
-        format!(
-            "CREATE INDEX IF NOT EXISTS idx_messages_room_created_at ON {}(room_id, created_at)",
-            chat_db::CHAT_MESSAGES_TABLE
-        )
-        .as_str(),
-        (),
-    )
-    .expect("messages index should be created");
+    chat_db::init_chat_schema(&conn).expect("chat schema should be initialized");
     crate::attachments::db::init_attachments_schema(&conn)
         .expect("attachments schema should be initialized");
     crate::auth::db::init_auth_schema(&conn).expect("auth schema should be initialized");

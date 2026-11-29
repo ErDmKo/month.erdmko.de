@@ -9,7 +9,7 @@ The foundation shifts both **live WebSocket connections** and **persisted room/m
 | Ticket | Priority | Work | Status |
 | --- | --- | --- | --- |
 | [CALL-10](CALL-10-user-scoped-ws-and-registry.md) | P0 | Flexible room-less user-scoped WebSocket (`GET /ws/chat`) & `UserConnectionRegistry` | Completed |
-| [CALL-20](CALL-20-per-user-storage-quotas-and-room-model.md) | P0 | Per-user storage quotas, eviction & open/closed (`public`/`private`) room schema | Planned |
+| [CALL-20](CALL-20-per-user-storage-quotas-and-room-model.md) | P0 | Per-user storage quotas, eviction & open/closed (`public`/`private`) room schema | Completed |
 | [CALL-30](CALL-30-direct-rooms-and-acl.md) | P0 | Ownerless private 1-on-1 room creation & closed-room ACL enforcement | Planned |
 | [CALL-40](CALL-40-call-signaling-protobuf-contract.md) | P1 | Call signaling Protobuf contract (`contracts/chat/chat.proto`) & codegen | Planned |
 | [CALL-50](CALL-50-server-call-state-machine.md) | P1 | Server call state machine (`CallRegistry`): ring, accept, decline, cancel, timeout, glare & multi-tab sync | Planned |

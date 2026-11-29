@@ -64,6 +64,21 @@ async fn upload_happy_path() {
     assert_eq!(d.room_id, room_id);
     assert!(d.attachment_id > 0);
 
+    let stored_sender: String = {
+        let conn = ctx.pool.get().unwrap();
+        conn.query_row(
+            format!(
+                "SELECT sender_id FROM {} WHERE id = ?1",
+                crate::attachments::db::ATTACHMENTS_TABLE
+            )
+            .as_str(),
+            (d.attachment_id,),
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(stored_sender, wallet_for_addr(addr, "alice"));
+
     handle.stop(true).await;
 }
 
@@ -84,6 +99,7 @@ async fn download_happy_path() {
         crate::attachments::db::insert_attachment(
             &conn,
             msg.id,
+            &wallet_for_label("alice"),
             "blob.bin",
             file_data.len() as i64,
             "application/octet-stream",
@@ -352,6 +368,7 @@ async fn download_wrong_room() {
         crate::attachments::db::insert_attachment(
             &conn,
             msg.id,
+            "u1",
             "secret.txt",
             6,
             "text/plain",
@@ -562,6 +579,7 @@ async fn unjoined_client_cannot_download_or_upload_attachments() {
         crate::attachments::db::insert_attachment(
             &conn,
             msg.id,
+            &wallet_alice,
             "secret.txt",
             6,
             "text/plain",
@@ -707,6 +725,7 @@ async fn direct_requests_fail_when_session_token_revoked_or_paid_access_expired(
         crate::attachments::db::insert_attachment(
             &conn,
             msg.id,
+            &wallet_alice,
             "secret.txt",
             6,
             "text/plain",

@@ -177,7 +177,7 @@ impl ChatWs {
                 let app_ctx = self.app_ctx.clone();
                 let addr = ctx.address();
                 actix_web::rt::spawn(async move {
-                    match persist_upload(&app_ctx, pending).await {
+                    match persist_upload(&app_ctx, &sender_id, pending).await {
                         Ok(meta) => {
                             info!(
                                 "event=attachment_upload_done attachment_id={} sender_id={} room_id={}",

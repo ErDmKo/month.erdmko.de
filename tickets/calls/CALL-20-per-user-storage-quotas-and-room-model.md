@@ -1,7 +1,7 @@
 ---
 title: "Per-User Storage Quotas, Eviction and Minimal Open/Closed Room Schema"
 ticket: "CALL-20"
-status: "planned"
+status: "completed"
 draft: false
 weight: 20
 ---
@@ -74,24 +74,34 @@ Define per-user constants alongside existing global disk safety caps:
 Update eviction logic:
 - **Messages:** `enforce_user_messages_storage_limit(conn, sender_id, max_bytes)` evicts only the oldest rows for `sender_id`, followed by the global safety ceiling.
 - **Attachments:** pass `sender_id` into `insert_attachment` / `persist_upload`; `enforce_user_attachments_storage_limit(conn, sender_id, max_bytes)` evicts only the oldest rows for `sender_id`, followed by the global safety ceiling.
-- **Rooms:** update `enforce_rooms_storage_limit(conn, max_bytes, protected_slugs)` so it:
-  - **never** evicts featured public rooms (`PUBLIC_CHAT_ROOMS`) or currently active rooms (connected WS rooms via `CHAT_ROOMS.active_room_slugs()` + active voice rooms via `crate::voice::active_voice_room_slugs()`);
+- **Rooms:** update `enforce_rooms_storage_limit(conn, max_bytes, protected_slugs, protected_room_ids)` so it:
+  - **never** evicts featured public rooms (`PUBLIC_CHAT_ROOMS` slugs), currently active rooms (connected WS rooms via `CHAT_ROOMS.active_room_ids()` + active voice rooms via `crate::voice::active_voice_room_ids()`), or the newly created room itself;
   - evicts empty / least-recently-messaged rooms first (`ORDER BY COALESCE(MAX(m.id), 0) ASC, r.id ASC`).
 
 ## Implementation Areas
 
 - `server/src/chat/db.rs`
-- `server/src/chat/service.rs` (`MAX_MESSAGES_BYTES_PER_USER`, `UserConnectionRegistry::active_room_slugs`)
-- `server/src/voice/mod.rs` (`active_voice_room_slugs`)
+- `server/src/chat/service.rs` (`MAX_MESSAGES_BYTES_PER_USER`, `UserConnectionRegistry::active_room_ids`)
+- `server/src/voice/mod.rs` (`active_voice_room_ids`)
 - `server/src/attachments/db.rs`, `service.rs`, `mod.rs` (`MAX_ATTACHMENTS_BYTES_PER_USER`, `sender_id`)
 - `server/src/chat/attachments_actor.rs`
 - `server/src/pages/chat/tests/helpers.rs`
 
 ## Tests and Acceptance
 
-- [ ] Fresh DB initialization and migration on a legacy SQLite database (without `rooms.visibility`, `room_members`, or `attachments.sender_id`) both succeed idempotently with foreign keys enabled, backfilling `attachments.sender_id` from `messages`.
-- [ ] User A exceeding `MAX_MESSAGES_BYTES_PER_USER` only evicts User A's oldest messages; User B's messages remain untouched.
-- [ ] User A exceeding `MAX_ATTACHMENTS_BYTES_PER_USER` only evicts User A's oldest attachments; User B's attachments remain untouched.
-- [ ] Room eviction skips featured public rooms and active rooms (`protected_slugs`) and evicts empty/oldest-messaged inactive rooms first.
-- [ ] `room_members` cascades cleanly when its backing room is deleted.
-- [ ] All existing DB/WS tests and `bazel test //...` pass.
+- [x] Fresh DB initialization and migration on a legacy SQLite database (without `rooms.visibility`, `room_members`, or `attachments.sender_id`) both succeed idempotently with foreign keys enabled, backfilling `attachments.sender_id` from `messages`.
+- [x] User A exceeding `MAX_MESSAGES_BYTES_PER_USER` only evicts User A's oldest messages; User B's messages remain untouched.
+- [x] User A exceeding `MAX_ATTACHMENTS_BYTES_PER_USER` only evicts User A's oldest attachments; User B's attachments remain untouched.
+- [x] Room eviction skips featured public rooms and active rooms (`protected_slugs`, `protected_room_ids`) and evicts empty/oldest-messaged inactive rooms first.
+- [x] `room_members` cascades cleanly when its backing room is deleted.
+- [x] All existing DB/WS tests and `bazel test //...` pass.
+
+## Result
+
+**Status: DONE**
+
+### Implemented modules
+- `server/src/chat/db.rs` — added `table_has_column` (`PRAGMA table_info`), idempotent migrations for `rooms.visibility` (`'public'` default), `room_members(room_id, wallet_address)` with `ON DELETE CASCADE` and `idx_room_members_wallet`, and `idx_messages_sender_id(sender_id, id)`; implemented `enforce_user_messages_storage_limit` (5 MB/user + 100 MB global ceiling) and protected `enforce_rooms_storage_limit` (skipping `PUBLIC_CHAT_ROOMS`, `CHAT_ROOMS.active_room_ids()`, `voice::active_voice_room_ids()`, and newly created `room_id`, evicting empty/least-recently-messaged rooms first).
+- `server/src/chat/service.rs` & `server/src/voice/mod.rs` — added `MAX_MESSAGES_BYTES_PER_USER` and wired `active_room_ids()` / `active_voice_room_ids()`.
+- `server/src/attachments/{mod.rs,db.rs,service.rs}` & `server/src/chat/attachments_actor.rs` — added `MAX_ATTACHMENTS_BYTES_PER_USER` (50 MB/user), idempotent `attachments.sender_id` migration + `idx_attachments_sender_id` + backfill from `messages.sender_id`, `enforce_user_attachments_storage_limit`, and wired `sender_id` through `persist_upload` and `insert_attachment`.
+- `server/src/pages/chat/tests/{helpers.rs,attachments.rs}` — replaced duplicated DDL in `prepare_chat_schema` with `chat_db::init_chat_schema(&conn)` and verified persisted `attachments.sender_id` in upload tests.

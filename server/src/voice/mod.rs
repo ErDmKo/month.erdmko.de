@@ -84,7 +84,6 @@ pub fn is_user_in_voice(peer_id: &str) -> bool {
     registry.values().any(|room| room.contains_key(peer_id))
 }
 
-#[allow(dead_code)]
 pub fn active_voice_room_ids() -> Vec<i64> {
     let registry = VOICE_REGISTRY.lock().unwrap();
     registry.keys().copied().collect()

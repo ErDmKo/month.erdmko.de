@@ -6,10 +6,12 @@ use super::error::{ChatError, ChatResult};
 use crate::app::AppCtx;
 use crate::attachments::db::{AttachmentMeta, get_attachments_for_messages};
 use crate::chat::service::{
-    HISTORY_LIMIT, MAX_MESSAGE_LEN, MAX_MESSAGES_STORAGE_BYTES, MAX_ROOMS_STORAGE_BYTES,
+    HISTORY_LIMIT, MAX_MESSAGE_LEN, MAX_MESSAGES_BYTES_PER_USER, MAX_MESSAGES_STORAGE_BYTES,
+    MAX_ROOMS_STORAGE_BYTES,
 };
 
 pub static CHAT_ROOMS_TABLE: &str = "rooms";
+pub static CHAT_ROOM_MEMBERS_TABLE: &str = "room_members";
 pub static CHAT_MESSAGES_TABLE: &str = "messages";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -29,6 +31,22 @@ fn ensure_foreign_keys(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+pub(crate) fn table_has_column(
+    conn: &rusqlite::Connection,
+    table: &str,
+    column: &str,
+) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(format!("PRAGMA table_info({table})").as_str())?;
+    let mut rows = stmt.query(())?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn init_chat_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     ensure_foreign_keys(conn)?;
     let chat_rooms_query = format!(
@@ -36,10 +54,40 @@ pub fn init_chat_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
        CREATE TABLE IF NOT EXISTS {CHAT_ROOMS_TABLE} (
        id INTEGER PRIMARY KEY AUTOINCREMENT,
        slug TEXT NOT NULL UNIQUE,
+       visibility TEXT NOT NULL DEFAULT 'public',
        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );"
     );
     conn.execute(&chat_rooms_query, ())?;
+
+    if !table_has_column(conn, CHAT_ROOMS_TABLE, "visibility")? {
+        conn.execute(
+            format!(
+                "ALTER TABLE {CHAT_ROOMS_TABLE} ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public'"
+            )
+            .as_str(),
+            (),
+        )?;
+    }
+
+    let room_members_query = format!(
+        "\
+       CREATE TABLE IF NOT EXISTS {CHAT_ROOM_MEMBERS_TABLE} (
+       room_id INTEGER NOT NULL,
+       wallet_address TEXT NOT NULL,
+       PRIMARY KEY (room_id, wallet_address),
+       FOREIGN KEY(room_id) REFERENCES {CHAT_ROOMS_TABLE}(id) ON DELETE CASCADE
+    );"
+    );
+    conn.execute(&room_members_query, ())?;
+
+    conn.execute(
+        format!(
+            "CREATE INDEX IF NOT EXISTS idx_room_members_wallet ON {CHAT_ROOM_MEMBERS_TABLE}(wallet_address)"
+        )
+        .as_str(),
+        (),
+    )?;
 
     let chat_messages_query = format!(
         "\
@@ -63,6 +111,14 @@ pub fn init_chat_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         (),
     )?;
 
+    conn.execute(
+        format!(
+            "CREATE INDEX IF NOT EXISTS idx_messages_sender_id ON {CHAT_MESSAGES_TABLE}(sender_id, id)"
+        )
+        .as_str(),
+        (),
+    )?;
+
     Ok(())
 }
 
@@ -75,6 +131,45 @@ fn validate_chat_message_body(body: &str) -> ChatResult<String> {
         )));
     }
     Ok(trimmed.to_string())
+}
+
+fn enforce_user_messages_storage_limit(
+    conn: &rusqlite::Connection,
+    sender_id: &str,
+    max_bytes: usize,
+) -> rusqlite::Result<()> {
+    let max_bytes = max_bytes as i64;
+    loop {
+        let current_total: i64 = conn.query_row(
+            format!(
+                "SELECT COALESCE(SUM(LENGTH(body)), 0)
+                 FROM {CHAT_MESSAGES_TABLE}
+                 WHERE sender_id = ?1"
+            )
+            .as_str(),
+            (sender_id,),
+            |row| row.get(0),
+        )?;
+        if current_total <= max_bytes {
+            return Ok(());
+        }
+        let deleted = conn.execute(
+            format!(
+                "DELETE FROM {CHAT_MESSAGES_TABLE}
+                 WHERE id IN (
+                     SELECT id FROM {CHAT_MESSAGES_TABLE}
+                     WHERE sender_id = ?1
+                     ORDER BY id ASC
+                     LIMIT 1
+                 )"
+            )
+            .as_str(),
+            (sender_id,),
+        )?;
+        if deleted == 0 {
+            return Ok(());
+        }
+    }
 }
 
 fn enforce_messages_storage_limit(
@@ -105,11 +200,74 @@ fn enforce_messages_storage_limit(
     }
 }
 
+fn featured_room_slugs() -> Vec<&'static str> {
+    crate::pages::chat::PUBLIC_CHAT_ROOMS
+        .iter()
+        .map(|r| r.slug)
+        .collect()
+}
+
+fn collect_protected_room_ids(extra_room_id: i64) -> Vec<i64> {
+    let mut ids = crate::pages::chat::chat_actor::CHAT_ROOMS.active_room_ids();
+    ids.extend(crate::voice::active_voice_room_ids());
+    ids.push(extra_room_id);
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 fn enforce_rooms_storage_limit(
     conn: &rusqlite::Connection,
     max_bytes: usize,
+    protected_slugs: &[&str],
+    protected_room_ids: &[i64],
 ) -> rusqlite::Result<()> {
     let max_bytes = max_bytes as i64;
+
+    let mut conditions = Vec::new();
+    let mut params: Vec<rusqlite::types::Value> = Vec::new();
+
+    if !protected_slugs.is_empty() {
+        let placeholders: Vec<String> = protected_slugs
+            .iter()
+            .map(|slug| {
+                params.push(rusqlite::types::Value::Text((*slug).to_string()));
+                format!("?{}", params.len())
+            })
+            .collect();
+        conditions.push(format!("r.slug NOT IN ({})", placeholders.join(", ")));
+    }
+
+    if !protected_room_ids.is_empty() {
+        let placeholders: Vec<String> = protected_room_ids
+            .iter()
+            .map(|id| {
+                params.push(rusqlite::types::Value::Integer(*id));
+                format!("?{}", params.len())
+            })
+            .collect();
+        conditions.push(format!("r.id NOT IN ({})", placeholders.join(", ")));
+    }
+
+    let where_clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", conditions.join(" AND "))
+    };
+
+    let delete_sql = format!(
+        "DELETE FROM {CHAT_ROOMS_TABLE}
+         WHERE id IN (
+            SELECT r.id
+            FROM {CHAT_ROOMS_TABLE} r
+            LEFT JOIN {CHAT_MESSAGES_TABLE} m ON m.room_id = r.id
+            {where_clause}
+            GROUP BY r.id
+            ORDER BY COALESCE(MAX(m.id), 0) ASC, r.id ASC
+            LIMIT 1
+         )"
+    );
+
     loop {
         let current_total: i64 = conn.query_row(
             format!("SELECT COALESCE(SUM(LENGTH(slug)), 0) FROM {CHAT_ROOMS_TABLE}").as_str(),
@@ -119,21 +277,7 @@ fn enforce_rooms_storage_limit(
         if current_total <= max_bytes {
             return Ok(());
         }
-        let deleted = conn.execute(
-            format!(
-                "DELETE FROM {CHAT_ROOMS_TABLE}
-                 WHERE id IN (
-                    SELECT r.id
-                    FROM {CHAT_ROOMS_TABLE} r
-                    LEFT JOIN {CHAT_MESSAGES_TABLE} m ON m.room_id = r.id
-                    GROUP BY r.id
-                    ORDER BY COUNT(m.id) ASC, r.created_at ASC, r.id ASC
-                    LIMIT 1
-                 )"
-            )
-            .as_str(),
-            (),
-        )?;
+        let deleted = conn.execute(&delete_sql, rusqlite::params_from_iter(params.iter()))?;
         if deleted == 0 {
             return Ok(());
         }
@@ -170,7 +314,15 @@ pub async fn create_room_if_not_exists(
             |row| row.get(0),
         )
         .map_err(|err| ChatError::internal("Failed to resolve room id.", format!("{err:?}")))?;
-    enforce_rooms_storage_limit(&conn, MAX_ROOMS_STORAGE_BYTES).map_err(|err| {
+    let protected_slugs = featured_room_slugs();
+    let protected_room_ids = collect_protected_room_ids(room_id);
+    enforce_rooms_storage_limit(
+        &conn,
+        MAX_ROOMS_STORAGE_BYTES,
+        &protected_slugs,
+        &protected_room_ids,
+    )
+    .map_err(|err| {
         ChatError::internal("Failed to enforce room storage limit.", format!("{err:?}"))
     })?;
     Ok(room_id)
@@ -242,6 +394,14 @@ pub async fn insert_message_by_room_id(
         .map_err(|err| {
             ChatError::internal("Failed to load inserted message.", format!("{err:?}"))
         })?;
+    enforce_user_messages_storage_limit(&conn, &sender_id, MAX_MESSAGES_BYTES_PER_USER).map_err(
+        |err| {
+            ChatError::internal(
+                "Failed to enforce per-user message storage limit.",
+                format!("{err:?}"),
+            )
+        },
+    )?;
     enforce_messages_storage_limit(&conn, MAX_MESSAGES_STORAGE_BYTES).map_err(|err| {
         ChatError::internal(
             "Failed to enforce message storage limit.",
@@ -472,7 +632,7 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn deletes_rooms_with_fewer_messages_first_when_storage_limit_exceeded() {
+    async fn deletes_empty_and_least_recently_messaged_rooms_first_when_storage_limit_exceeded() {
         let ctx = setup_ctx();
         create_room_if_not_exists(&ctx, "aaaaa")
             .await
@@ -489,12 +649,14 @@ mod tests {
         insert_message(&ctx, "bbbbb", "u2", "bob", "two")
             .await
             .expect("insert message two should succeed");
-        insert_message(&ctx, "ccccc", "u3", "carol", "one")
+        insert_message(&ctx, "ccccc", "u3", "carol", "three")
             .await
             .expect("insert message three should succeed");
 
         let conn = ctx.pool.get().expect("pool connection should be available");
-        enforce_rooms_storage_limit(&conn, 5).expect("limit should be enforced");
+        // Limit to 5 bytes: empty room `aaaaa` evicted first, then `bbbbb` (last msg id=2),
+        // leaving most-recently-messaged `ccccc` (last msg id=3).
+        enforce_rooms_storage_limit(&conn, 5, &[], &[]).expect("limit should be enforced");
         let mut stmt = conn
             .prepare(
                 format!("SELECT slug FROM {CHAT_ROOMS_TABLE} ORDER BY created_at ASC, id ASC")
@@ -505,7 +667,234 @@ mod tests {
             .query_map((), |row| row.get(0))
             .and_then(Iterator::collect::<Result<Vec<_>, _>>)
             .expect("query should succeed");
-        assert_eq!(rows, vec!["bbbbb".to_string()]);
+        assert_eq!(rows, vec!["ccccc".to_string()]);
+    }
+
+    #[actix_web::test]
+    async fn room_eviction_skips_protected_slugs_and_active_room_ids() {
+        let ctx = setup_ctx();
+        create_room_if_not_exists(&ctx, "general")
+            .await
+            .expect("featured room create should succeed");
+        let active_id = create_room_if_not_exists(&ctx, "active1")
+            .await
+            .expect("active room create should succeed");
+        create_room_if_not_exists(&ctx, "stale01")
+            .await
+            .expect("stale room create should succeed");
+        create_room_if_not_exists(&ctx, "recent1")
+            .await
+            .expect("recent room create should succeed");
+
+        // `recent1` has a message while `general` (featured) and `active1` (active id) are empty.
+        insert_message(&ctx, "recent1", "u1", "alice", "hello")
+            .await
+            .expect("insert should succeed");
+
+        let conn = ctx.pool.get().expect("pool connection should be available");
+        // Max bytes = 21 (3 * 7 chars): `stale01` (empty & unprotected) must be evicted;
+        // `general` (featured), `active1` (active room_id), and `recent1` survive.
+        enforce_rooms_storage_limit(&conn, 21, &["general"], &[active_id])
+            .expect("limit should be enforced");
+
+        let mut stmt = conn
+            .prepare(format!("SELECT slug FROM {CHAT_ROOMS_TABLE} ORDER BY id ASC").as_str())
+            .expect("prepare should succeed");
+        let rows: Vec<String> = stmt
+            .query_map((), |row| row.get(0))
+            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+            .expect("query should succeed");
+        assert_eq!(
+            rows,
+            vec![
+                "general".to_string(),
+                "active1".to_string(),
+                "recent1".to_string()
+            ]
+        );
+
+        // Even with max_bytes = 0, protected rooms are never evicted and loop terminates cleanly.
+        enforce_rooms_storage_limit(&conn, 0, &["general"], &[active_id])
+            .expect("limit should terminate cleanly when only protected rooms remain");
+        let remaining: Vec<String> = stmt
+            .query_map((), |row| row.get(0))
+            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+            .expect("query should succeed");
+        assert_eq!(
+            remaining,
+            vec!["general".to_string(), "active1".to_string()]
+        );
+    }
+
+    #[actix_web::test]
+    async fn per_user_message_quota_only_evicts_that_users_oldest_messages() {
+        let ctx = setup_ctx();
+        let room_id = create_room_if_not_exists(&ctx, "general")
+            .await
+            .expect("room create should succeed");
+        insert_message_by_room_id(&ctx, room_id, "user-a", "alice", "aaaaa")
+            .await
+            .expect("a1");
+        insert_message_by_room_id(&ctx, room_id, "user-b", "bob", "bbbbb")
+            .await
+            .expect("b1");
+        insert_message_by_room_id(&ctx, room_id, "user-a", "alice", "ccccc")
+            .await
+            .expect("a2");
+        insert_message_by_room_id(&ctx, room_id, "user-a", "alice", "ddddd")
+            .await
+            .expect("a3");
+        insert_message_by_room_id(&ctx, room_id, "user-b", "bob", "eeeee")
+            .await
+            .expect("b2");
+
+        let conn = ctx.pool.get().expect("pool connection should be available");
+        // User A has 15 bytes; limit to 10 bytes → only `aaaaa` is evicted.
+        // User B's messages remain completely untouched.
+        enforce_user_messages_storage_limit(&conn, "user-a", 10)
+            .expect("per-user limit should be enforced");
+
+        let messages = get_recent_messages_by_room_id(&ctx, room_id, Some(20))
+            .await
+            .expect("query should succeed");
+        let pairs: Vec<(String, String)> = messages
+            .into_iter()
+            .map(|m| (m.sender_id, m.body))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("user-b".to_string(), "bbbbb".to_string()),
+                ("user-a".to_string(), "ccccc".to_string()),
+                ("user-a".to_string(), "ddddd".to_string()),
+                ("user-b".to_string(), "eeeee".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn legacy_chat_schema_migration_is_idempotent_and_adds_visibility_and_members() {
+        let count = TEST_DB_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let unique_suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time should be valid")
+            .as_nanos();
+        let mut db_path = std::env::temp_dir();
+        db_path.push(format!("month_chat_legacy_{unique_suffix}_{count}.sqlite"));
+        let conn = rusqlite::Connection::open(db_path).expect("open db");
+
+        // Legacy schema without `rooms.visibility`, `room_members`, or `idx_messages_sender_id`.
+        conn.execute("PRAGMA foreign_keys = ON", ()).unwrap();
+        conn.execute(
+            "CREATE TABLE rooms (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slug TEXT NOT NULL UNIQUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )",
+            (),
+        )
+        .unwrap();
+        conn.execute(
+            "CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                room_id INTEGER NOT NULL,
+                sender_id TEXT NOT NULL,
+                sender_name TEXT NOT NULL,
+                body TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(room_id) REFERENCES rooms(id) ON DELETE CASCADE
+            )",
+            (),
+        )
+        .unwrap();
+        conn.execute("INSERT INTO rooms (slug) VALUES ('legacy-room')", ())
+            .unwrap();
+
+        // Run migration twice to confirm idempotency.
+        init_chat_schema(&conn).expect("first migration should succeed");
+        init_chat_schema(&conn).expect("second migration should be idempotent");
+
+        let visibility: String = conn
+            .query_row(
+                "SELECT visibility FROM rooms WHERE slug = 'legacy-room'",
+                (),
+                |row| row.get(0),
+            )
+            .expect("visibility column should exist with default");
+        assert_eq!(visibility, "public");
+
+        let members_table: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='room_members'",
+                (),
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(members_table, 1);
+
+        let sender_idx: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_messages_sender_id'",
+                (),
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(sender_idx, 1);
+
+        let wallet_idx: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_room_members_wallet'",
+                (),
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(wallet_idx, 1);
+    }
+
+    #[actix_web::test]
+    async fn deleting_room_cascades_room_members() {
+        let ctx = setup_ctx();
+        let room_id = create_room_if_not_exists(&ctx, "priv-test")
+            .await
+            .expect("room create should succeed");
+        let conn = ctx.pool.get().expect("pool connection should be available");
+        ensure_foreign_keys(&conn).expect("foreign keys should be enabled");
+
+        conn.execute(
+            format!(
+                "INSERT INTO {CHAT_ROOM_MEMBERS_TABLE} (room_id, wallet_address) VALUES (?1, ?2)"
+            )
+            .as_str(),
+            (room_id, "0xalice"),
+        )
+        .expect("insert member 1");
+        conn.execute(
+            format!(
+                "INSERT INTO {CHAT_ROOM_MEMBERS_TABLE} (room_id, wallet_address) VALUES (?1, ?2)"
+            )
+            .as_str(),
+            (room_id, "0xbob"),
+        )
+        .expect("insert member 2");
+
+        conn.execute(
+            format!("DELETE FROM {CHAT_ROOMS_TABLE} WHERE id = ?1").as_str(),
+            (room_id,),
+        )
+        .expect("delete room");
+
+        let remaining_members: i64 = conn
+            .query_row(
+                format!("SELECT COUNT(*) FROM {CHAT_ROOM_MEMBERS_TABLE} WHERE room_id = ?1")
+                    .as_str(),
+                (room_id,),
+                |row| row.get(0),
+            )
+            .expect("count members");
+        assert_eq!(
+            remaining_members, 0,
+            "room_members should cascade on room delete"
+        );
     }
 
     #[actix_web::test]
@@ -667,7 +1056,7 @@ mod tests {
 
         let conn = ctx.pool.get().expect("pool connection should be available");
         ensure_foreign_keys(&conn).expect("foreign keys should be enabled");
-        enforce_rooms_storage_limit(&conn, 5).expect("limit should be enforced");
+        enforce_rooms_storage_limit(&conn, 5, &[], &[]).expect("limit should be enforced");
 
         let room_a = get_recent_messages(&ctx, "aaaaa", Some(10))
             .await
