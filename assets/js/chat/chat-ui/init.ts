@@ -147,6 +147,12 @@ export const initChatUi =
             setError(getNicknameValidationError(initialNick));
         }
 
+        const isPrivateRoute =
+            ctx.location.pathname.startsWith('/chat/private/');
+        const authRedirectUrl = isPrivateRoute
+            ? '/chat'
+            : `/chat?room=${encodeURIComponent(roomId)}`;
+
         // ── Restore existing HTTP wallet session if present ───────────────────
 
         pipe(
@@ -157,7 +163,7 @@ export const initChatUi =
                     tryAutoJoin(ctx, outgoing, state);
                     return;
                 }
-                navigateToUrl(ctx, `/chat?room=${encodeURIComponent(roomId)}`);
+                navigateToUrl(ctx, authRedirectUrl);
             }, noop)
         );
 
@@ -311,10 +317,7 @@ export const initChatUi =
                     setError(
                         errVal[SERVER_ERROR_MESSAGE] || 'Access required.'
                     );
-                    navigateToUrl(
-                        ctx,
-                        `/chat?room=${encodeURIComponent(roomId)}`
-                    );
+                    navigateToUrl(ctx, authRedirectUrl);
                     return;
                 }
                 if (!errVal[SERVER_ERROR_REQUEST_ID]) {

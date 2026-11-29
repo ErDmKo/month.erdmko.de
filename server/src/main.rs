@@ -160,6 +160,7 @@ async fn main() -> std::io::Result<()> {
             .service(pages::tennis_page_handler)
             .service(pages::ws_page_handler)
             .service(pages::chat_landing_page_handler)
+            .service(pages::chat_private_room_page_handler)
             .service(pages::chat_room_page_handler)
             .service(pages::chat_ws_page_handler)
             .service(telemetry::post_telemetry_handler)

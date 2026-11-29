@@ -1051,3 +1051,114 @@ async fn session_revocation_and_access_expiry_revoke_broadcasts_and_close_socket
 
     handle.stop(true).await;
 }
+
+#[actix_web::test]
+async fn private_room_ws_acl_allows_members_and_rejects_non_members_with_forbidden() {
+    let ctx = setup_ctx();
+    let (addr, handle) = spawn_server!(ctx.clone());
+
+    let wallet_alice = wallet_for_addr(addr, "alice");
+    let wallet_bob = wallet_for_addr(addr, "bob");
+    let wallet_charlie = wallet_for_addr(addr, "charlie");
+
+    let cookie_alice =
+        issue_test_session_cookie_with_nickname(&ctx, &wallet_alice, true, Some("alice"));
+    let cookie_bob = issue_test_session_cookie_with_nickname(&ctx, &wallet_bob, true, Some("bob"));
+    let cookie_charlie =
+        issue_test_session_cookie_with_nickname(&ctx, &wallet_charlie, true, Some("charlie"));
+
+    let private_room = {
+        let mut conn = ctx.pool.get().unwrap();
+        chat_db::get_or_create_private_pair_room(&mut conn, &wallet_alice, &wallet_bob).unwrap()
+    };
+
+    // Alice joins the private room cleanly
+    let (_r_a, mut ws_alice) = awc::Client::new()
+        .ws(format!("ws://{}/ws/chat", addr))
+        .set_header("Origin", "http://localhost:8080")
+        .set_header("Cookie", cookie_alice)
+        .connect()
+        .await
+        .unwrap();
+    ws_alice
+        .send(awc::ws::Message::Binary(
+            encode_join("j-alice", &private_room.slug).into(),
+        ))
+        .await
+        .unwrap();
+    let joined_a = match read_next_binary(&mut ws_alice).await {
+        server_frame::Payload::Joined(j) => j,
+        other => panic!("expected Joined for Alice, got {other:?}"),
+    };
+    assert_eq!(joined_a.room_id, private_room.id);
+    assert_eq!(joined_a.room_slug, private_room.slug);
+    let _ = read_next_binary(&mut ws_alice).await; // history
+
+    // Bob joins the private room cleanly
+    let (_r_b, mut ws_bob) = awc::Client::new()
+        .ws(format!("ws://{}/ws/chat", addr))
+        .set_header("Origin", "http://localhost:8080")
+        .set_header("Cookie", cookie_bob)
+        .connect()
+        .await
+        .unwrap();
+    ws_bob
+        .send(awc::ws::Message::Binary(
+            encode_join("j-bob", &private_room.slug).into(),
+        ))
+        .await
+        .unwrap();
+    let joined_b = match read_next_binary(&mut ws_bob).await {
+        server_frame::Payload::Joined(j) => j,
+        other => panic!("expected Joined for Bob, got {other:?}"),
+    };
+    assert_eq!(joined_b.room_id, private_room.id);
+    let _ = read_next_binary(&mut ws_bob).await; // history
+
+    // Charlie (paid, authenticated non-member) attempts ClientJoin → FORBIDDEN
+    let (_r_c, mut ws_charlie) = awc::Client::new()
+        .ws(format!("ws://{}/ws/chat", addr))
+        .set_header("Origin", "http://localhost:8080")
+        .set_header("Cookie", cookie_charlie)
+        .connect()
+        .await
+        .unwrap();
+    ws_charlie
+        .send(awc::ws::Message::Binary(
+            encode_join("j-charlie", &private_room.slug).into(),
+        ))
+        .await
+        .unwrap();
+    let err_c = unwrap_error(read_next_binary(&mut ws_charlie).await);
+    assert_eq!(err_c.code, "FORBIDDEN");
+    assert_eq!(err_c.request_id, "j-charlie");
+
+    // Alice sends a private message; Bob receives it, Charlie does NOT
+    ws_alice
+        .send(awc::ws::Message::Binary(
+            encode_message("m-priv", private_room.id, "just between us").into(),
+        ))
+        .await
+        .unwrap();
+
+    let bob_msg = find_binary(&mut ws_bob, 5, |f| {
+        matches!(f, server_frame::Payload::Message(_))
+    })
+    .await
+    .expect("Bob should receive private message");
+    match bob_msg {
+        server_frame::Payload::Message(m) => {
+            assert_eq!(m.item.unwrap().body, "just between us");
+        }
+        _ => unreachable!(),
+    }
+
+    let charlie_recv =
+        actix_web::rt::time::timeout(Duration::from_millis(250), ws_charlie.next()).await;
+    assert!(
+        charlie_recv.is_err(),
+        "non-member Charlie must not receive private room broadcasts"
+    );
+
+    handle.stop(true).await;
+}

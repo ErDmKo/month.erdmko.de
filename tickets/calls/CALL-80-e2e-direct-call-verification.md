@@ -34,7 +34,7 @@ Using isolated authenticated + paid browser contexts (Alice, Bob, Charlie) with 
   - Alice calls `bob` → Bob sees incoming call overlay from `alice` → Bob clicks Accept.
   - Both Alice and Bob land in the exact same private 1-on-1 room, exchange a chat message, and initiate voice join cleanly.
 - **Closed room ACL enforcement:**
-  - Charlie (3rd authenticated paid wallet) attempts to navigate to Alice & Bob's private room URL → server responds with `403 Forbidden`.
+  - Charlie (3rd authenticated paid wallet) attempts to navigate to Alice & Bob's `/chat/private/{slug}` URL → server responds with custom HTML `403 Forbidden` page.
 - **Decline & cancel flows:**
   - Alice calls Bob → Bob clicks Decline → Alice sees declined notice and stays on `/chat`.
   - Alice calls Bob → Alice clicks Cancel → Bob's incoming overlay disappears.

@@ -473,6 +473,46 @@ test('WebSocket sends CLIENT_FRAME_PING on interval and redirects to onboarding 
     );
 });
 
+test('initChatUi on /chat/private/{slug} redirects revoked session to /chat without leaking slug', () => {
+    const incoming: ((event: ServerFramePayload) => void)[] = [];
+    const outgoing = observer<ClientFramePayload>();
+    const socketCtx = createTestWindow({
+        url: 'http://localhost/chat/private/0123456789abcdef0123456789abcdef',
+        overrides: {
+            WebSocket: class {
+                OPEN = 1;
+                readyState = 1;
+                onopen?: () => void;
+                onclose?: () => void;
+                onerror?: () => void;
+                constructor(public url: string) {}
+                send(_buf: ArrayBuffer) {}
+            },
+        },
+    });
+    const root = socketCtx.document.createElement('div');
+    root.dataset['roomId'] = '0123456789abcdef0123456789abcdef';
+
+    initChatUi(socketCtx, root, [outgoing, incoming])(
+        () => {},
+        (error) => {
+            throw error;
+        }
+    );
+
+    trigger(
+        [
+            SERVER_FRAME_ERROR,
+            ['', 'UNAUTHORIZED', 'Session is invalid or expired.'],
+        ],
+        incoming
+    );
+    assert.equal(
+        `${socketCtx.location.pathname}${socketCtx.location.search}`,
+        '/chat'
+    );
+});
+
 test('onboarding screen on /chat transitions across disconnected, connected unpaid, and connected paid states', () => {
     const ctx = createTestWindow({ url: 'https://erdmko.dev/chat' });
     const events = observer<ChatUiEvent>();

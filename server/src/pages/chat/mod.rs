@@ -1,4 +1,4 @@
-use actix_web::http::header;
+use actix_web::http::{StatusCode, header};
 use actix_web::{Error, HttpRequest, HttpResponse, Result, get, web};
 use actix_web_actors::ws;
 use log::warn;
@@ -69,25 +69,23 @@ fn sanitize_room_slug(raw: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-fn has_active_paid_session(req: &HttpRequest) -> bool {
-    let Some(app_ctx) = req.app_data::<web::Data<AppCtx>>() else {
-        return false;
-    };
-    let Some(token) = crate::pages::auth::extract_session_token(req) else {
-        return false;
-    };
-    let Ok(conn) = app_ctx.pool.get() else {
-        return false;
-    };
+fn resolve_active_paid_wallet(req: &HttpRequest) -> Option<String> {
+    let app_ctx = req.app_data::<web::Data<AppCtx>>()?;
+    let token = crate::pages::auth::extract_session_token(req)?;
+    let conn = app_ctx.pool.get().ok()?;
     let now_unix = chrono::Utc::now().timestamp();
-    let Ok(Some(wallet)) = crate::auth::db::get_valid_session_wallet(&conn, &token, now_unix)
-    else {
-        return false;
-    };
-    let Ok(profile) = crate::auth::db::get_wallet_profile(&conn, &wallet, now_unix) else {
-        return false;
-    };
-    profile.has_active_access
+    let wallet = crate::auth::db::get_valid_session_wallet(&conn, &token, now_unix).ok()??;
+    let profile = crate::auth::db::get_wallet_profile(&conn, &wallet, now_unix).ok()?;
+    if profile.has_active_access {
+        Some(wallet)
+    } else {
+        None
+    }
+}
+
+async fn render_chat_forbidden(req: HttpRequest) -> Result<HttpResponse> {
+    let ctx = Context::new();
+    utils::render_with_status(req, StatusCode::FORBIDDEN, "chat_forbidden.html", &ctx).await
 }
 
 #[get("/chat")]
@@ -101,7 +99,7 @@ pub async fn chat_landing_page_handler(
         .as_deref()
         .map(sanitize_room_slug)
         .unwrap_or_default();
-    if !target_room.is_empty() && has_active_paid_session(&req) {
+    if !target_room.is_empty() && resolve_active_paid_wallet(&req).is_some() {
         return Ok(HttpResponse::SeeOther()
             .insert_header((header::LOCATION, format!("/chat/{target_room}")))
             .finish());
@@ -125,13 +123,64 @@ pub async fn chat_landing_page_handler(
     utils::render(req, "chat_landing.html", &ctx).await
 }
 
+#[get("/chat/private/{room_id}")]
+pub async fn chat_private_room_page_handler(
+    req: HttpRequest,
+    room_id: web::Path<String>,
+) -> Result<HttpResponse> {
+    let room = room_id.into_inner();
+    let Some(wallet) = resolve_active_paid_wallet(&req) else {
+        return Ok(HttpResponse::SeeOther()
+            .insert_header((header::LOCATION, "/chat"))
+            .finish());
+    };
+    let app_ctx = req
+        .app_data::<web::Data<AppCtx>>()
+        .ok_or_else(|| actix_web::error::ErrorInternalServerError("app context is missing"))?;
+    let conn = app_ctx.pool.get().map_err(|err| {
+        warn!(
+            "event=chat_error room_slug={} sender_id={} code=INTERNAL error={:?}",
+            room, wallet, err
+        );
+        actix_web::error::ErrorInternalServerError("Database connection pool unavailable.")
+    })?;
+    let access = match crate::chat::db::check_room_access(&conn, &room, &wallet) {
+        Ok(access) => access,
+        Err(err) => {
+            warn!(
+                "event=chat_error room_slug={} sender_id={} code={} error={:?}",
+                room,
+                wallet,
+                err.code(),
+                err
+            );
+            return render_chat_forbidden(req).await;
+        }
+    };
+    drop(conn);
+
+    let crate::chat::db::RoomAccess::PrivateMember { peer_nickname, .. } = access else {
+        return render_chat_forbidden(req).await;
+    };
+
+    let mut ctx = Context::new();
+    ctx.insert("is_public_room", &false);
+    ctx.insert("is_private_room", &true);
+    if let Some(nick) = peer_nickname {
+        ctx.insert("peer_nickname", &nick);
+    }
+    ctx.insert("room_id", &room);
+    ctx.insert("bundle_name", "chat");
+    utils::render(req, "chat.html", &ctx).await
+}
+
 #[get("/chat/{room_id}")]
 pub async fn chat_room_page_handler(
     req: HttpRequest,
     room_id: web::Path<String>,
 ) -> Result<HttpResponse> {
     let room = room_id.into_inner();
-    if !has_active_paid_session(&req) {
+    let Some(wallet) = resolve_active_paid_wallet(&req) else {
         let slug = sanitize_room_slug(&room);
         let location = if slug.is_empty() {
             "/chat".to_string()
@@ -141,9 +190,39 @@ pub async fn chat_room_page_handler(
         return Ok(HttpResponse::SeeOther()
             .insert_header((header::LOCATION, location))
             .finish());
+    };
+    let app_ctx = req
+        .app_data::<web::Data<AppCtx>>()
+        .ok_or_else(|| actix_web::error::ErrorInternalServerError("app context is missing"))?;
+    let conn = app_ctx.pool.get().map_err(|err| {
+        warn!(
+            "event=chat_error room_slug={} sender_id={} code=INTERNAL error={:?}",
+            room, wallet, err
+        );
+        actix_web::error::ErrorInternalServerError("Database connection pool unavailable.")
+    })?;
+    let access = match crate::chat::db::check_room_access(&conn, &room, &wallet) {
+        Ok(access) => access,
+        Err(err) => {
+            warn!(
+                "event=chat_error room_slug={} sender_id={} code={} error={:?}",
+                room,
+                wallet,
+                err.code(),
+                err
+            );
+            return render_chat_forbidden(req).await;
+        }
+    };
+    drop(conn);
+
+    if !matches!(access, crate::chat::db::RoomAccess::Public) {
+        return render_chat_forbidden(req).await;
     }
+
     let mut ctx = Context::new();
     ctx.insert("is_public_room", &is_public_chat_room(&room));
+    ctx.insert("is_private_room", &false);
     ctx.insert("room_id", &room);
     ctx.insert("bundle_name", "chat");
     utils::render(req, "chat.html", &ctx).await

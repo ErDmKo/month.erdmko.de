@@ -4,7 +4,8 @@ mod messaging;
 mod voice;
 
 use super::{
-    chat_landing_page_handler, chat_room_page_handler, is_public_chat_room, sanitize_room_slug,
+    chat_landing_page_handler, chat_private_room_page_handler, chat_room_page_handler,
+    is_public_chat_room, sanitize_room_slug,
 };
 use crate::auth::SESSION_COOKIE_NAME;
 use crate::auth::db::{create_session, record_payment_and_extend_access};
@@ -242,4 +243,151 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     let paid_room_bytes = test::read_body(paid_room_resp).await;
     let paid_room_html = std::str::from_utf8(&paid_room_bytes).unwrap();
     assert!(paid_room_html.contains("<meta name=\"robots\" content=\"noindex, nofollow\"/>"));
+}
+
+#[actix_web::test]
+async fn private_room_http_acl_renders_peer_header_for_members_and_403_html_for_non_members() {
+    let (templates, css) = load_test_templates_and_css();
+    let base_ctx = helpers::setup_ctx();
+    let app_ctx = web::Data::new(crate::app::AppCtx {
+        static_path: PathBuf::new(),
+        pool: base_ctx.pool.clone(),
+        css,
+    });
+
+    let alice = helpers::wallet_for_label("http_acl_alice");
+    let bob = helpers::wallet_for_label("http_acl_bob");
+    let charlie = helpers::wallet_for_label("http_acl_charlie");
+    let cookie_alice =
+        helpers::issue_test_session_cookie_with_nickname(&app_ctx, &alice, true, Some("alice"));
+    let cookie_bob =
+        helpers::issue_test_session_cookie_with_nickname(&app_ctx, &bob, true, Some("bob"));
+    let cookie_charlie =
+        helpers::issue_test_session_cookie_with_nickname(&app_ctx, &charlie, true, Some("charlie"));
+
+    let private_room = {
+        let mut conn = app_ctx.pool.get().unwrap();
+        crate::chat::db::get_or_create_private_pair_room(&mut conn, &alice, &bob).unwrap()
+    };
+    crate::chat::db::create_room_if_not_exists(&app_ctx, "general")
+        .await
+        .unwrap();
+
+    let app = test::init_service(
+        App::new()
+            .app_data(app_ctx.clone())
+            .app_data(templates)
+            .service(chat_landing_page_handler)
+            .service(chat_private_room_page_handler)
+            .service(chat_room_page_handler),
+    )
+    .await;
+
+    let private_uri = format!("/chat/private/{}", private_room.slug);
+
+    // 1. Anonymous request to /chat/private/{slug} redirects 303 to /chat (no slug leak)
+    let anon_resp = test::call_service(
+        &app,
+        test::TestRequest::get().uri(&private_uri).to_request(),
+    )
+    .await;
+    assert_eq!(anon_resp.status(), StatusCode::SEE_OTHER);
+    assert_eq!(anon_resp.headers().get(header::LOCATION).unwrap(), "/chat");
+
+    // 2. Alice (member) loads /chat/private/{slug} → 200 OK with peer nickname "bob"
+    let alice_resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri(&private_uri)
+            .insert_header((header::COOKIE, cookie_alice.clone()))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(alice_resp.status(), StatusCode::OK);
+    let alice_html = String::from_utf8(test::read_body(alice_resp).await.to_vec()).unwrap();
+    assert!(alice_html.contains("Direct chat with bob"));
+    assert!(alice_html.contains(&format!("data-room-id=\"{}\"", private_room.slug)));
+    assert!(alice_html.contains("<meta name=\"robots\" content=\"noindex, nofollow\"/>"));
+
+    // 3. Bob (member) loads /chat/private/{slug} → 200 OK with peer nickname "alice"
+    let bob_resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri(&private_uri)
+            .insert_header((header::COOKIE, cookie_bob))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(bob_resp.status(), StatusCode::OK);
+    let bob_html = String::from_utf8(test::read_body(bob_resp).await.to_vec()).unwrap();
+    assert!(bob_html.contains("Direct chat with alice"));
+
+    // 4. Charlie (non-member) loads /chat/private/{slug} → 403 Forbidden custom HTML page
+    let charlie_resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri(&private_uri)
+            .insert_header((header::COOKIE, cookie_charlie.clone()))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(charlie_resp.status(), StatusCode::FORBIDDEN);
+    let charlie_html = String::from_utf8(test::read_body(charlie_resp).await.to_vec()).unwrap();
+    assert!(charlie_html.contains("Access Restricted"));
+    assert!(charlie_html.contains("Back to Chat Rooms"));
+    assert!(!charlie_html.contains("alice"));
+    assert!(!charlie_html.contains("bob"));
+
+    // 5. Accessing a private room via the public /chat/{slug} route returns 403 for everyone
+    let public_route_uri = format!("/chat/{}", private_room.slug);
+    for cookie in [cookie_alice.clone(), cookie_charlie.clone()] {
+        let resp = test::call_service(
+            &app,
+            test::TestRequest::get()
+                .uri(&public_route_uri)
+                .insert_header((header::COOKIE, cookie))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    // 6. Non-existent or public slug on /chat/private/{slug} returns 403 without creating a room
+    let ghost_slug = "ghostroom1234567890abcdef";
+    let ghost_resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri(&format!("/chat/private/{ghost_slug}"))
+            .insert_header((header::COOKIE, cookie_alice.clone()))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(ghost_resp.status(), StatusCode::FORBIDDEN);
+    let ghost_count: i64 = {
+        let conn = app_ctx.pool.get().unwrap();
+        conn.query_row(
+            format!(
+                "SELECT COUNT(*) FROM {} WHERE slug = ?1",
+                crate::chat::db::CHAT_ROOMS_TABLE
+            )
+            .as_str(),
+            (ghost_slug,),
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        ghost_count, 0,
+        "GET /chat/private/{{slug}} must not auto-create rooms"
+    );
+
+    let public_via_private_resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/chat/private/general")
+            .insert_header((header::COOKIE, cookie_alice))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(public_via_private_resp.status(), StatusCode::FORBIDDEN);
 }

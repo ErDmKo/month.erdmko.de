@@ -13,6 +13,24 @@ use crate::chat::service::{
 pub static CHAT_ROOMS_TABLE: &str = "rooms";
 pub static CHAT_ROOM_MEMBERS_TABLE: &str = "room_members";
 pub static CHAT_MESSAGES_TABLE: &str = "messages";
+pub const ROOM_VISIBILITY_PUBLIC: &str = "public";
+pub const ROOM_VISIBILITY_PRIVATE: &str = "private";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivateRoom {
+    pub id: i64,
+    pub slug: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoomAccess {
+    Public,
+    PrivateMember {
+        room_id: i64,
+        peer_nickname: Option<String>,
+    },
+    Forbidden,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -282,6 +300,236 @@ fn enforce_rooms_storage_limit(
             return Ok(());
         }
     }
+}
+
+fn generate_private_room_slug() -> String {
+    let mut bytes = [0u8; 16];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut bytes);
+    hex::encode(bytes)
+}
+
+#[allow(dead_code)]
+pub fn get_or_create_private_pair_room(
+    conn: &mut rusqlite::Connection,
+    wallet_1: &str,
+    wallet_2: &str,
+) -> ChatResult<PrivateRoom> {
+    let w1 = crate::auth::service::normalize_wallet_address(wallet_1)
+        .map_err(|err| ChatError::validation(err.message()))?;
+    let w2 = crate::auth::service::normalize_wallet_address(wallet_2)
+        .map_err(|err| ChatError::validation(err.message()))?;
+    if w1 == w2 {
+        return Err(ChatError::validation(
+            "Cannot create a private 1-on-1 room with yourself.",
+        ));
+    }
+    ensure_foreign_keys(conn)
+        .map_err(|err| ChatError::internal("Failed to enable foreign keys.", format!("{err:?}")))?;
+
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|err| {
+            ChatError::internal(
+                "Failed to start private room transaction.",
+                format!("{err:?}"),
+            )
+        })?;
+
+    let existing: Option<(i64, String)> = rusqlite::OptionalExtension::optional(
+        tx.query_row(
+            format!(
+                "SELECT r.id, r.slug
+             FROM {CHAT_ROOMS_TABLE} r
+             JOIN {CHAT_ROOM_MEMBERS_TABLE} rm ON rm.room_id = r.id
+             WHERE r.visibility = ?1
+             GROUP BY r.id, r.slug
+             HAVING COUNT(*) = 2
+                AND SUM(CASE WHEN rm.wallet_address IN (?2, ?3) THEN 1 ELSE 0 END) = 2
+             ORDER BY r.id ASC
+             LIMIT 1"
+            )
+            .as_str(),
+            (ROOM_VISIBILITY_PRIVATE, &w1, &w2),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ),
+    )
+    .map_err(|err| {
+        ChatError::internal("Failed to query existing private room.", format!("{err:?}"))
+    })?;
+
+    if let Some((id, slug)) = existing {
+        tx.commit().map_err(|err| {
+            ChatError::internal("Failed to commit private room lookup.", format!("{err:?}"))
+        })?;
+        return Ok(PrivateRoom { id, slug });
+    }
+
+    let mut inserted_room: Option<PrivateRoom> = None;
+    for _ in 0..4 {
+        let slug = generate_private_room_slug();
+        match tx.execute(
+            format!("INSERT INTO {CHAT_ROOMS_TABLE} (slug, visibility) VALUES (?1, ?2)").as_str(),
+            (&slug, ROOM_VISIBILITY_PRIVATE),
+        ) {
+            Ok(_) => {
+                inserted_room = Some(PrivateRoom {
+                    id: tx.last_insert_rowid(),
+                    slug,
+                });
+                break;
+            }
+            Err(rusqlite::Error::SqliteFailure(err, _))
+                if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                continue;
+            }
+            Err(err) => {
+                return Err(ChatError::internal(
+                    "Failed to insert private room.",
+                    format!("{err:?}"),
+                ));
+            }
+        }
+    }
+
+    let room = inserted_room.ok_or_else(|| {
+        ChatError::internal(
+            "Failed to generate unique private room slug.",
+            "slug collision retry exhausted",
+        )
+    })?;
+
+    tx.execute(
+        format!("INSERT INTO {CHAT_ROOM_MEMBERS_TABLE} (room_id, wallet_address) VALUES (?1, ?2)")
+            .as_str(),
+        (room.id, &w1),
+    )
+    .map_err(|err| ChatError::internal("Failed to add first room member.", format!("{err:?}")))?;
+    tx.execute(
+        format!("INSERT INTO {CHAT_ROOM_MEMBERS_TABLE} (room_id, wallet_address) VALUES (?1, ?2)")
+            .as_str(),
+        (room.id, &w2),
+    )
+    .map_err(|err| ChatError::internal("Failed to add second room member.", format!("{err:?}")))?;
+
+    let protected_slugs = featured_room_slugs();
+    let protected_room_ids = collect_protected_room_ids(room.id);
+    enforce_rooms_storage_limit(
+        &tx,
+        MAX_ROOMS_STORAGE_BYTES,
+        &protected_slugs,
+        &protected_room_ids,
+    )
+    .map_err(|err| {
+        ChatError::internal("Failed to enforce room storage limit.", format!("{err:?}"))
+    })?;
+
+    tx.commit().map_err(|err| {
+        ChatError::internal(
+            "Failed to commit private room creation.",
+            format!("{err:?}"),
+        )
+    })?;
+
+    Ok(room)
+}
+
+pub fn check_room_access(
+    conn: &rusqlite::Connection,
+    room_slug: &str,
+    wallet_address: &str,
+) -> ChatResult<RoomAccess> {
+    let room = room_slug.trim();
+    if room.is_empty() {
+        return Err(ChatError::validation("room slug is required"));
+    }
+    let normalized_wallet = wallet_address.trim().to_ascii_lowercase();
+    if normalized_wallet.is_empty() {
+        return Err(ChatError::validation("wallet address is required"));
+    }
+
+    let found: Option<(i64, String)> = rusqlite::OptionalExtension::optional(conn.query_row(
+        format!("SELECT id, visibility FROM {CHAT_ROOMS_TABLE} WHERE slug = ?1").as_str(),
+        (room,),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ))
+    .map_err(|err| ChatError::internal("Failed to load room visibility.", format!("{err:?}")))?;
+
+    let Some((room_id, visibility)) = found else {
+        return Ok(RoomAccess::Public);
+    };
+
+    if visibility == ROOM_VISIBILITY_PUBLIC {
+        return Ok(RoomAccess::Public);
+    }
+
+    let is_member: i64 = conn
+        .query_row(
+            format!(
+                "SELECT COUNT(*)
+                 FROM {CHAT_ROOM_MEMBERS_TABLE}
+                 WHERE room_id = ?1 AND wallet_address = ?2"
+            )
+            .as_str(),
+            (room_id, &normalized_wallet),
+            |row| row.get(0),
+        )
+        .map_err(|err| {
+            ChatError::internal("Failed to check room membership.", format!("{err:?}"))
+        })?;
+
+    if is_member == 0 {
+        return Ok(RoomAccess::Forbidden);
+    }
+
+    let mut stmt = conn
+        .prepare(
+            format!(
+                "SELECT wallet_address
+                 FROM {CHAT_ROOM_MEMBERS_TABLE}
+                 WHERE room_id = ?1
+                 ORDER BY wallet_address ASC"
+            )
+            .as_str(),
+        )
+        .map_err(|err| {
+            ChatError::internal("Failed to prepare room members query.", format!("{err:?}"))
+        })?;
+    let members: Vec<String> = stmt
+        .query_map((room_id,), |row| row.get(0))
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .map_err(|err| ChatError::internal("Failed to load room members.", format!("{err:?}")))?;
+
+    let peer_nickname = if members.len() == 2 {
+        if let Some(peer_wallet) = members.iter().find(|w| **w != normalized_wallet) {
+            rusqlite::OptionalExtension::optional(
+                conn.query_row(
+                    format!(
+                        "SELECT nickname FROM {} WHERE wallet_address = ?1",
+                        crate::auth::db::WALLET_PROFILES_TABLE
+                    )
+                    .as_str(),
+                    (peer_wallet,),
+                    |row| row.get::<_, Option<String>>(0),
+                ),
+            )
+            .map_err(|err| {
+                ChatError::internal("Failed to load peer nickname.", format!("{err:?}"))
+            })?
+            .flatten()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Ok(RoomAccess::PrivateMember {
+        room_id,
+        peer_nickname,
+    })
 }
 
 pub async fn create_room_if_not_exists(
@@ -604,6 +852,7 @@ mod tests {
             css: serde_json::Value::Object(serde_json::Map::new()),
         });
         let conn = ctx.pool.get().expect("pool connection should be available");
+        crate::auth::db::init_auth_schema(&conn).expect("auth schema should be initialized");
         init_chat_schema(&conn).expect("chat schema should be initialized");
         crate::attachments::db::init_attachments_schema(&conn)
             .expect("attachments schema should be initialized");
@@ -1070,5 +1319,102 @@ mod tests {
         );
         assert_eq!(room_b.len(), 1);
         assert_eq!(room_b[0].body, "stay");
+    }
+
+    #[test]
+    fn private_pair_room_creation_is_idempotent_and_order_independent() {
+        let ctx = setup_ctx();
+        let alice = "0x1111111111111111111111111111111111111111";
+        let bob = "0x2222222222222222222222222222222222222222";
+        let bob_upper = "0x2222222222222222222222222222222222222222".to_uppercase();
+
+        let mut conn = ctx.pool.get().expect("pool connection should be available");
+        let first = get_or_create_private_pair_room(&mut conn, alice, bob)
+            .expect("first private pair room create should succeed");
+        assert!(first.id > 0);
+        assert_eq!(first.slug.len(), 32);
+        assert!(
+            first
+                .slug
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "slug should be lowercase 32-char hex without prefix"
+        );
+
+        let second = get_or_create_private_pair_room(&mut conn, &bob_upper, alice)
+            .expect("reverse-order lookup should return the exact same room");
+        assert_eq!(second, first);
+
+        let visibility: String = conn
+            .query_row(
+                format!("SELECT visibility FROM {CHAT_ROOMS_TABLE} WHERE id = ?1").as_str(),
+                (first.id,),
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(visibility, ROOM_VISIBILITY_PRIVATE);
+
+        let member_count: i64 = conn
+            .query_row(
+                format!("SELECT COUNT(*) FROM {CHAT_ROOM_MEMBERS_TABLE} WHERE room_id = ?1")
+                    .as_str(),
+                (first.id,),
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(member_count, 2);
+    }
+
+    #[test]
+    fn private_pair_room_rejects_self_room_and_invalid_wallets() {
+        let ctx = setup_ctx();
+        let alice = "0x1111111111111111111111111111111111111111";
+        let mut conn = ctx.pool.get().expect("pool connection should be available");
+
+        let self_err = get_or_create_private_pair_room(&mut conn, alice, alice)
+            .expect_err("self-room must be rejected");
+        assert_eq!(self_err.code(), "VALIDATION_ERROR");
+
+        let bad_err = get_or_create_private_pair_room(&mut conn, "not-a-wallet", alice)
+            .expect_err("invalid wallet must be rejected");
+        assert_eq!(bad_err.code(), "VALIDATION_ERROR");
+    }
+
+    #[test]
+    fn check_room_access_enforces_private_membership_and_resolves_peer_nickname() {
+        let ctx = setup_ctx();
+        let alice = "0x1111111111111111111111111111111111111111";
+        let bob = "0x2222222222222222222222222222222222222222";
+        let charlie = "0x3333333333333333333333333333333333333333";
+        let now_unix = chrono::Utc::now().timestamp();
+
+        let mut conn = ctx.pool.get().expect("pool connection should be available");
+        crate::auth::db::set_wallet_nickname(&conn, alice, "alice", now_unix).unwrap();
+        crate::auth::db::set_wallet_nickname(&conn, bob, "bob", now_unix).unwrap();
+
+        assert_eq!(
+            check_room_access(&conn, "general", charlie).unwrap(),
+            RoomAccess::Public
+        );
+
+        let room = get_or_create_private_pair_room(&mut conn, alice, bob).unwrap();
+        assert_eq!(
+            check_room_access(&conn, &room.slug, alice).unwrap(),
+            RoomAccess::PrivateMember {
+                room_id: room.id,
+                peer_nickname: Some("bob".to_string()),
+            }
+        );
+        assert_eq!(
+            check_room_access(&conn, &room.slug, bob).unwrap(),
+            RoomAccess::PrivateMember {
+                room_id: room.id,
+                peer_nickname: Some("alice".to_string()),
+            }
+        );
+        assert_eq!(
+            check_room_access(&conn, &room.slug, charlie).unwrap(),
+            RoomAccess::Forbidden
+        );
     }
 }

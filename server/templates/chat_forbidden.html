@@ -1,0 +1,30 @@
+{% extends "inner.html" %}
+{% block title %}403 Forbidden — Private Chat Room{% endblock title %}
+{% block desc %}You do not have access to this private chat room.{% endblock desc %}
+{% block robots %}noindex, nofollow{% endblock robots %}
+{% block og_title %}403 Forbidden — Private Chat Room{% endblock og_title %}
+{% block twitter_title %}403 Forbidden — Private Chat Room{% endblock twitter_title %}
+{% block og_desc %}You do not have access to this private chat room.{% endblock og_desc %}
+{% block twitter_desc %}You do not have access to this private chat room.{% endblock twitter_desc %}
+{% block analytics_preconnect %}{% endblock analytics_preconnect %}
+{% block analytics %}{% endblock analytics %}
+{% block inner_content %}
+<section class="{{ css["chat-page"] }}">
+    <div class="{{ css.chat }}">
+        <ul class="{{ css.chat__badges }}" aria-label="Status">
+            <li class="{{ css.chat__badge }}">403 Forbidden</li>
+            <li class="{{ css.chat__badge }}">Private Room</li>
+        </ul>
+        <h1 class="{{ css.chat__title }}">Access Restricted</h1>
+        <p class="{{ css.chat__lead }}">
+            This private room is only available to invited participants. Make sure you are signed in with the right Ethereum wallet, or return to the lobby to open a public room.
+        </p>
+        <div class="{{ css["chat__cta-card"] }}">
+            <div class="{{ css.chat__controls }}">
+                <span class="{{ css.chat__counter }}">Signed-in wallet does not have access to this room</span>
+                <a href="/chat" class="{{ css.chat__button }}">Back to Chat Rooms</a>
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock inner_content %}

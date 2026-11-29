@@ -580,6 +580,18 @@ a:hover {
     border-color: #27272a;
 }
 
+a.chat__button {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+    color: #fafafa;
+}
+
+a.chat__button:hover {
+    color: #fafafa;
+    text-decoration: none;
+}
+
 :where(
     button:focus-visible,
     input[type='button']:focus-visible,

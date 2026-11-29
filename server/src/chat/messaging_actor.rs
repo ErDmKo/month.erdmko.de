@@ -122,6 +122,44 @@ impl ChatWs {
                 return;
             }
         };
+
+        match crate::chat::db::check_room_access(&conn, &room_slug, &self.sender_id) {
+            Ok(crate::chat::db::RoomAccess::Public)
+            | Ok(crate::chat::db::RoomAccess::PrivateMember { .. }) => {}
+            Ok(crate::chat::db::RoomAccess::Forbidden) => {
+                drop(conn);
+                Self::send_error(
+                    None,
+                    &self.sender_id,
+                    ctx,
+                    request_id.as_deref(),
+                    "FORBIDDEN",
+                    "You do not have access to this room.",
+                );
+                return;
+            }
+            Err(err) => {
+                drop(conn);
+                warn!(
+                    "event=chat_error room_slug={} sender_id={} code={} request_id={} error={:?} details={:?}",
+                    room_slug,
+                    self.sender_id,
+                    err.code(),
+                    request_id.as_deref().unwrap_or("null"),
+                    err,
+                    err.details()
+                );
+                Self::send_error(
+                    None,
+                    &self.sender_id,
+                    ctx,
+                    request_id.as_deref(),
+                    err.code(),
+                    err.message(),
+                );
+                return;
+            }
+        }
         drop(conn);
 
         let Some(valid_nickname) = profile

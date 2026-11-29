@@ -43,7 +43,7 @@ See the [localization backlog](i18n/README.md) for scope and SEO/metadata accept
 | --- | --- | --- | --- |
 | [CALL-10](calls/CALL-10-user-scoped-ws-and-registry.md) | P0 | Flexible room-less user-scoped WebSocket (`GET /ws/chat`) & `UserConnectionRegistry` | Completed |
 | [CALL-20](calls/CALL-20-per-user-storage-quotas-and-room-model.md) | P0 | Per-user storage quotas, eviction & open/closed (`public`/`private`) room schema | Completed |
-| [CALL-30](calls/CALL-30-direct-rooms-and-acl.md) | P0 | Ownerless private 1-on-1 room creation & closed-room ACL enforcement | Planned |
+| [CALL-30](calls/CALL-30-direct-rooms-and-acl.md) | P0 | Ownerless private 1-on-1 room creation & closed-room ACL enforcement | Completed |
 | [CALL-40](calls/CALL-40-call-signaling-protobuf-contract.md) | P1 | Call signaling Protobuf contract (`contracts/chat/chat.proto`) & codegen | Planned |
 | [CALL-50](calls/CALL-50-server-call-state-machine.md) | P1 | Server call state machine (`CallRegistry`) | Planned |
 | [CALL-60](calls/CALL-60-browser-call-client-and-ui.md) | P1 | Persistent `/ws/chat` on `/chat` + outgoing & incoming call UI | Planned |

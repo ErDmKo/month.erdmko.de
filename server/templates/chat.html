@@ -1,11 +1,11 @@
 {% extends "inner.html" %}
-{% block title %}Chat room #{{ room_id }} — Live Voice &amp; Web Chat{% endblock title %}
-{% block desc %}Authenticated browser chat room #{{ room_id }} with real-time messaging, WebRTC Opus voice calls, and file sharing.{% endblock desc %}
+{% block title %}{% if is_private_room %}{% if peer_nickname %}Direct chat with {{ peer_nickname }}{% else %}Private chat room{% endif %}{% else %}Chat room #{{ room_id }}{% endif %} — Live Voice &amp; Web Chat{% endblock title %}
+{% block desc %}{% if is_private_room %}Private authenticated browser chat room with real-time messaging, WebRTC Opus voice calls, and file sharing.{% else %}Authenticated browser chat room #{{ room_id }} with real-time messaging, WebRTC Opus voice calls, and file sharing.{% endif %}{% endblock desc %}
 {% block robots %}noindex, nofollow{% endblock robots %}
-{% block og_title %}Chat room #{{ room_id }} — Live Voice &amp; Web Chat{% endblock og_title %}
-{% block twitter_title %}Chat room #{{ room_id }} — Live Voice &amp; Web Chat{% endblock twitter_title %}
-{% block og_desc %}Authenticated browser chat room #{{ room_id }} with WebRTC Opus voice calls and file sharing.{% endblock og_desc %}
-{% block twitter_desc %}Authenticated browser chat room #{{ room_id }} with WebRTC Opus voice calls and file sharing.{% endblock twitter_desc %}
+{% block og_title %}{% if is_private_room %}{% if peer_nickname %}Direct chat with {{ peer_nickname }}{% else %}Private chat room{% endif %}{% else %}Chat room #{{ room_id }}{% endif %} — Live Voice &amp; Web Chat{% endblock og_title %}
+{% block twitter_title %}{% if is_private_room %}{% if peer_nickname %}Direct chat with {{ peer_nickname }}{% else %}Private chat room{% endif %}{% else %}Chat room #{{ room_id }}{% endif %} — Live Voice &amp; Web Chat{% endblock twitter_title %}
+{% block og_desc %}{% if is_private_room %}Private authenticated browser chat room with WebRTC Opus voice calls and file sharing.{% else %}Authenticated browser chat room #{{ room_id }} with WebRTC Opus voice calls and file sharing.{% endif %}{% endblock og_desc %}
+{% block twitter_desc %}{% if is_private_room %}Private authenticated browser chat room with WebRTC Opus voice calls and file sharing.{% else %}Authenticated browser chat room #{{ room_id }} with WebRTC Opus voice calls and file sharing.{% endif %}{% endblock twitter_desc %}
 {% block analytics_preconnect %}{% endblock analytics_preconnect %}
 {% block analytics %}{% endblock analytics %}
 {% block head %}
@@ -13,13 +13,20 @@
 {% endblock head %}
 {% block inner_content %}
 <section class="{{ css["chat-page"] }}">
+    {% if is_private_room %}
+    <h1 class="{{ css.chat__title }}">{% if peer_nickname %}Direct chat with {{ peer_nickname }}{% else %}Private chat room{% endif %}</h1>
+    <p class="{{ css.chat__meta }}">
+        Private text &amp; WebRTC voice room · <a href="/chat">Explore all chat rooms</a>
+    </p>
+    {% else %}
     <h1 class="{{ css.chat__title }}">Chat room: {{ room_id }}</h1>
     <p class="{{ css.chat__meta }}">
         Live text &amp; WebRTC voice room <strong>#{{ room_id }}</strong> · <a href="/chat">Explore all chat rooms</a>
     </p>
+    {% endif %}
     <div class="{{ css.chat }} js-chat" data-room-id="{{ room_id }}"></div>
     <noscript>
-        <p>Enable JavaScript to connect to live chat and WebRTC voice in room #{{ room_id }}, or return to <a href="/chat">all chat rooms</a>.</p>
+        <p>Enable JavaScript to connect to live chat and WebRTC voice, or return to <a href="/chat">all chat rooms</a>.</p>
     </noscript>
 </section>
 {% endblock inner_content %}
