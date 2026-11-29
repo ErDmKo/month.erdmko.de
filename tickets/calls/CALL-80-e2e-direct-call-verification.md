@@ -41,15 +41,21 @@ Using isolated authenticated + paid browser contexts (Alice, Bob, Charlie) with 
 - **Multi-tab dismissal:**
   - Bob opens two tabs on `/chat`; Alice calls Bob → incoming overlay appears in both tabs → Bob accepts on Tab 1 → Tab 2 dismisses its incoming overlay cleanly.
 
+### 3. Production Nginx reverse-proxy check (pre-deploy)
+- Verify and update the VPS Nginx config before deploying `CALL-10..80` so WebSocket upgrades match `GET /ws/chat` **without** requiring a trailing slash (e.g. `location = /ws/chat` or `location /ws/chat` rather than `location /ws/chat/`), with `Upgrade`, `Connection`, `Host`, `Origin`, `Cookie`, `X-Forwarded-Proto: https`, and proxy buffering disabled.
+- Update `README.md` reverse-proxy documentation from `/ws/chat/...` to `/ws/chat` once verified.
+
 ## Implementation Areas
 
 - `tests/e2e/pages/chat-onboarding.page.ts`
 - `tests/e2e/pages/chat-room.page.ts`
 - `tests/e2e/pages/index.ts`
 - `tests/e2e/suites/direct-calls.test.ts` (new)
+- VPS Nginx config & `README.md`
 
 ## Tests and Acceptance
 
 - [ ] `tests/e2e/suites/page-object-enforcement.test.ts` passes (no raw selectors in test files).
 - [ ] All scenarios in `direct-calls.test.ts` pass reliably under `npm run e2e` / Bazel E2E runner.
+- [ ] VPS Nginx reverse-proxy config forwards WebSocket upgrades on exact `GET /ws/chat` (no trailing slash required), verified over `wss://erdmko.dev/ws/chat`.
 - [ ] Full `bazel test //...` passes.
