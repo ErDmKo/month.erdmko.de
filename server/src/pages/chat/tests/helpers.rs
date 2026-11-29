@@ -368,6 +368,7 @@ macro_rules! spawn_server {
                 .app_data(sctx.clone())
                 .service(chat_ws_page_handler)
         })
+        .workers(2)
         // Tests never rely on graceful drain of in-flight connections — all
         // assertions run before `handle.stop(true)` is called. Without this,
         // actix-web's default 30s shutdown_timeout makes every test that

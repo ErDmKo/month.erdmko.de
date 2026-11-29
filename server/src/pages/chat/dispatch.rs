@@ -129,6 +129,19 @@ impl ChatWs {
                 sdp_mline_idx,
             } => self.on_voice_ice(request_id, candidate, sdp_mid, sdp_mline_idx, ctx),
             Ping { request_id } => self.on_ping(request_id, ctx),
+            CallInitiate { request_id, .. }
+            | CallAccept { request_id, .. }
+            | CallDecline { request_id, .. }
+            | CallCancel { request_id, .. } => {
+                Self::send_error(
+                    None,
+                    &self.sender_id,
+                    ctx,
+                    request_id.as_deref(),
+                    "CALLS_NOT_ENABLED",
+                    "Direct call signaling is not enabled yet.",
+                );
+            }
         }
     }
 }

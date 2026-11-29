@@ -10,7 +10,8 @@ use super::db::{self, ChatMessage};
 use super::error::{ChatError, ChatResult};
 use crate::app::AppCtx;
 use crate::generated::chat::{
-    AttachmentItem, ChatItem, ClientFrame, DownloadChunk, ServerDeleted, ServerDownloadEnd,
+    AttachmentItem, CallEndReason, ChatItem, ClientFrame, DownloadChunk, ServerCallAccepted,
+    ServerCallEnded, ServerCallIncoming, ServerCallRinging, ServerDeleted, ServerDownloadEnd,
     ServerDownloadStart, ServerError, ServerFrame, ServerHistory, ServerJoined, ServerLeftRoom,
     ServerMessage, ServerUploadDone, ServerUploadReady, client_frame, server_frame,
 };
@@ -328,6 +329,22 @@ pub enum ClientEvent {
     Ping {
         request_id: Option<String>,
     },
+    CallInitiate {
+        request_id: Option<String>,
+        target_wallet: String,
+    },
+    CallAccept {
+        request_id: Option<String>,
+        call_id: u32,
+    },
+    CallDecline {
+        request_id: Option<String>,
+        call_id: u32,
+    },
+    CallCancel {
+        request_id: Option<String>,
+        call_id: u32,
+    },
 }
 
 pub fn parse_client_event(buf: &[u8]) -> ChatResult<ClientEvent> {
@@ -395,6 +412,22 @@ pub fn parse_client_event(buf: &[u8]) -> ChatResult<ClientEvent> {
         }),
         Some(client_frame::Payload::Ping(msg)) => Ok(ClientEvent::Ping {
             request_id: opt_string(msg.request_id),
+        }),
+        Some(client_frame::Payload::CallInitiate(msg)) => Ok(ClientEvent::CallInitiate {
+            request_id: opt_string(msg.request_id),
+            target_wallet: msg.target_wallet,
+        }),
+        Some(client_frame::Payload::CallAccept(msg)) => Ok(ClientEvent::CallAccept {
+            request_id: opt_string(msg.request_id),
+            call_id: msg.call_id,
+        }),
+        Some(client_frame::Payload::CallDecline(msg)) => Ok(ClientEvent::CallDecline {
+            request_id: opt_string(msg.request_id),
+            call_id: msg.call_id,
+        }),
+        Some(client_frame::Payload::CallCancel(msg)) => Ok(ClientEvent::CallCancel {
+            request_id: opt_string(msg.request_id),
+            call_id: msg.call_id,
         }),
         None => Err(ChatError::bad_payload("Empty client frame.")),
     }
@@ -621,6 +654,55 @@ pub fn download_chunk_payload(attachment_id: i64, index: u32, data: Vec<u8>) -> 
     }))
 }
 
+#[allow(dead_code)]
+pub fn call_ringing_payload(
+    request_id: Option<&str>,
+    call_id: u32,
+    target_wallet: &str,
+) -> Vec<u8> {
+    server_frame(server_frame::Payload::CallRinging(ServerCallRinging {
+        request_id: request_id.unwrap_or("").to_string(),
+        call_id,
+        target_wallet: target_wallet.to_string(),
+    }))
+}
+
+#[allow(dead_code)]
+pub fn call_incoming_payload(call_id: u32, caller_wallet: &str) -> Vec<u8> {
+    server_frame(server_frame::Payload::CallIncoming(ServerCallIncoming {
+        call_id,
+        caller_wallet: caller_wallet.to_string(),
+    }))
+}
+
+#[allow(dead_code)]
+pub fn call_accepted_payload(
+    request_id: Option<&str>,
+    call_id: u32,
+    room_slug: &str,
+    peer_wallet: &str,
+) -> Vec<u8> {
+    server_frame(server_frame::Payload::CallAccepted(ServerCallAccepted {
+        request_id: request_id.unwrap_or("").to_string(),
+        call_id,
+        room_slug: room_slug.to_string(),
+        peer_wallet: peer_wallet.to_string(),
+    }))
+}
+
+#[allow(dead_code)]
+pub fn call_ended_payload(
+    request_id: Option<&str>,
+    call_id: u32,
+    reason: CallEndReason,
+) -> Vec<u8> {
+    server_frame(server_frame::Payload::CallEnded(ServerCallEnded {
+        request_id: request_id.unwrap_or("").to_string(),
+        call_id,
+        reason: reason as i32,
+    }))
+}
+
 pub async fn join_room_and_get_history(
     app_ctx: &web::Data<AppCtx>,
     room_slug: &str,
@@ -745,5 +827,152 @@ mod tests {
         assert!(!is_allowed_origin("https://evil.example"));
         assert!(!is_allowed_origin("erdmko.dev"));
         assert!(!is_allowed_origin("ws://erdmko.dev"));
+    }
+
+    #[test]
+    fn call_signaling_client_and_server_frames_round_trip() {
+        use crate::generated::chat::{
+            ClientCallAccept, ClientCallCancel, ClientCallDecline, ClientCallInitiate,
+        };
+
+        let target = "0x2222222222222222222222222222222222222222";
+        let caller = "0x1111111111111111111111111111111111111111";
+
+        let init_buf = ClientFrame {
+            payload: Some(client_frame::Payload::CallInitiate(ClientCallInitiate {
+                request_id: "c-init".to_string(),
+                target_wallet: target.to_string(),
+            })),
+        }
+        .encode_to_vec();
+        match parse_client_event(&init_buf).unwrap() {
+            ClientEvent::CallInitiate {
+                request_id,
+                target_wallet,
+            } => {
+                assert_eq!(request_id.as_deref(), Some("c-init"));
+                assert_eq!(target_wallet, target);
+            }
+            _ => panic!("expected CallInitiate"),
+        }
+
+        let accept_buf = ClientFrame {
+            payload: Some(client_frame::Payload::CallAccept(ClientCallAccept {
+                request_id: "c-acc".to_string(),
+                call_id: 42,
+            })),
+        }
+        .encode_to_vec();
+        match parse_client_event(&accept_buf).unwrap() {
+            ClientEvent::CallAccept {
+                request_id,
+                call_id,
+            } => {
+                assert_eq!(request_id.as_deref(), Some("c-acc"));
+                assert_eq!(call_id, 42);
+            }
+            _ => panic!("expected CallAccept"),
+        }
+
+        let decline_buf = ClientFrame {
+            payload: Some(client_frame::Payload::CallDecline(ClientCallDecline {
+                request_id: "c-dec".to_string(),
+                call_id: 42,
+            })),
+        }
+        .encode_to_vec();
+        match parse_client_event(&decline_buf).unwrap() {
+            ClientEvent::CallDecline {
+                request_id,
+                call_id,
+            } => {
+                assert_eq!(request_id.as_deref(), Some("c-dec"));
+                assert_eq!(call_id, 42);
+            }
+            _ => panic!("expected CallDecline"),
+        }
+
+        let cancel_buf = ClientFrame {
+            payload: Some(client_frame::Payload::CallCancel(ClientCallCancel {
+                request_id: "c-can".to_string(),
+                call_id: 42,
+            })),
+        }
+        .encode_to_vec();
+        match parse_client_event(&cancel_buf).unwrap() {
+            ClientEvent::CallCancel {
+                request_id,
+                call_id,
+            } => {
+                assert_eq!(request_id.as_deref(), Some("c-can"));
+                assert_eq!(call_id, 42);
+            }
+            _ => panic!("expected CallCancel"),
+        }
+
+        let ringing =
+            ServerFrame::decode(call_ringing_payload(Some("c-init"), 42, target).as_slice())
+                .unwrap();
+        match ringing.payload.unwrap() {
+            server_frame::Payload::CallRinging(r) => {
+                assert_eq!(r.request_id, "c-init");
+                assert_eq!(r.call_id, 42);
+                assert_eq!(r.target_wallet, target);
+            }
+            _ => panic!("expected CallRinging"),
+        }
+
+        let incoming = ServerFrame::decode(call_incoming_payload(42, caller).as_slice()).unwrap();
+        match incoming.payload.unwrap() {
+            server_frame::Payload::CallIncoming(i) => {
+                assert_eq!(i.call_id, 42);
+                assert_eq!(i.caller_wallet, caller);
+            }
+            _ => panic!("expected CallIncoming"),
+        }
+
+        let accepted = ServerFrame::decode(
+            call_accepted_payload(
+                Some("c-acc"),
+                42,
+                "0123456789abcdef0123456789abcdef",
+                caller,
+            )
+            .as_slice(),
+        )
+        .unwrap();
+        match accepted.payload.unwrap() {
+            server_frame::Payload::CallAccepted(a) => {
+                assert_eq!(a.request_id, "c-acc");
+                assert_eq!(a.call_id, 42);
+                assert_eq!(a.room_slug, "0123456789abcdef0123456789abcdef");
+                assert_eq!(a.peer_wallet, caller);
+            }
+            _ => panic!("expected CallAccepted"),
+        }
+
+        let reasons = [
+            CallEndReason::Unspecified,
+            CallEndReason::Declined,
+            CallEndReason::Canceled,
+            CallEndReason::Timeout,
+            CallEndReason::Busy,
+            CallEndReason::Offline,
+            CallEndReason::HandledElsewhere,
+            CallEndReason::NotRegistered,
+        ];
+        for reason in reasons {
+            let ended =
+                ServerFrame::decode(call_ended_payload(Some("c-end"), 42, reason).as_slice())
+                    .unwrap();
+            match ended.payload.unwrap() {
+                server_frame::Payload::CallEnded(e) => {
+                    assert_eq!(e.request_id, "c-end");
+                    assert_eq!(e.call_id, 42);
+                    assert_eq!(e.reason(), reason);
+                }
+                _ => panic!("expected CallEnded"),
+            }
+        }
     }
 }

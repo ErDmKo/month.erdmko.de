@@ -22,7 +22,7 @@ Add Puppeteer E2E tests (using the Page Object pattern enforced by `tests/e2e/su
 
 ### 1. Page Object updates (`tests/e2e/pages/`)
 - Extend `ChatOnboardingPage` (`chat-onboarding.page.ts`) and `ChatRoomPage` (`chat-room.page.ts`) — or add a shared `CallOverlayPage` mixin/helper — with typed methods for:
-  - Initiating a call by target nickname
+  - Initiating a call by target wallet address
   - Waiting for outgoing ringing banner and clicking Cancel
   - Waiting for incoming call overlay and clicking Accept / Decline
   - Reading voice status / Enable Audio fallback state
@@ -31,7 +31,7 @@ Add Puppeteer E2E tests (using the Page Object pattern enforced by `tests/e2e/su
 Using isolated authenticated + paid browser contexts (Alice, Bob, Charlie) with existing mock-RPC wallet helpers (`tests/e2e/helpers/wallet.ts`):
 - **Room-less call & auto-room creation:**
   - Alice and Bob both stay on `/chat` (neither joined a room).
-  - Alice calls `bob` → Bob sees incoming call overlay from `alice` → Bob clicks Accept.
+  - Alice calls Bob's wallet address → Bob sees incoming call overlay from Alice's wallet → Bob clicks Accept.
   - Both Alice and Bob land in the exact same private 1-on-1 room, exchange a chat message, and initiate voice join cleanly.
 - **Closed room ACL enforcement:**
   - Charlie (3rd authenticated paid wallet) attempts to navigate to Alice & Bob's `/chat/private/{slug}` URL → server responds with custom HTML `403 Forbidden` page.

@@ -1,6 +1,6 @@
 # Direct 1-on-1 Calls & User-Scoped WebSocket Tickets
 
-Enable authenticated users to call each other directly by nickname (or from any room) and automatically open a private 1-on-1 room with voice enabled.
+Enable authenticated users to call each other directly by Ethereum wallet address (`0x...`, WhatsApp-style wallet discovery / QR-ready) and automatically open a private 1-on-1 room (`/chat/private/{slug}`) with voice enabled.
 
 The foundation shifts both **live WebSocket connections** and **persisted room/message/attachment storage** from a global room-centric model to a **per-user (`wallet_address`)** model: a single authenticated WebSocket (`GET /ws/chat`) connects without requiring a room, tracks per-user connection limits and presence, and multiplexes user-level signaling (calls) with dynamic room membership (`ClientJoin` / `ClientLeaveRoom`).
 
@@ -11,7 +11,7 @@ The foundation shifts both **live WebSocket connections** and **persisted room/m
 | [CALL-10](CALL-10-user-scoped-ws-and-registry.md) | P0 | Flexible room-less user-scoped WebSocket (`GET /ws/chat`) & `UserConnectionRegistry` | Completed |
 | [CALL-20](CALL-20-per-user-storage-quotas-and-room-model.md) | P0 | Per-user storage quotas, eviction & open/closed (`public`/`private`) room schema | Completed |
 | [CALL-30](CALL-30-direct-rooms-and-acl.md) | P0 | Ownerless private 1-on-1 room creation & closed-room ACL enforcement | Completed |
-| [CALL-40](CALL-40-call-signaling-protobuf-contract.md) | P1 | Call signaling Protobuf contract (`contracts/chat/chat.proto`) & codegen | Planned |
+| [CALL-40](CALL-40-call-signaling-protobuf-contract.md) | P1 | Call signaling Protobuf contract (`contracts/chat/chat.proto`) & codegen | Completed |
 | [CALL-50](CALL-50-server-call-state-machine.md) | P1 | Server call state machine (`CallRegistry`): ring, accept, decline, cancel, timeout, glare & multi-tab sync | Planned |
 | [CALL-60](CALL-60-browser-call-client-and-ui.md) | P1 | Persistent `/ws/chat` on `/chat` + outgoing & incoming call UI overlay | Planned |
 | [CALL-70](CALL-70-seamless-room-entry-and-auto-voice.md) | P1 | Seamless 1-on-1 room entry, auto-join voice & browser autoplay fallback | Planned |
@@ -58,6 +58,8 @@ The foundation shifts both **live WebSocket connections** and **persisted room/m
 
 ## Deferred / Separate Epics
 
+- **Address Book, Contacts & QR-Code Calling (separate future epic):** wallet-indexed contact book supporting two distinct display layers — a user's self-chosen profile nickname and a personal per-user alias assigned by each contact — plus `ethereum:0x...` QR code scanning to initiate calls straight from mobile/desktop.
+- **Wallet Invite Flow (separate future epic):** when `ClientCallInitiate` returns `CALL_END_REASON_NOT_REGISTERED`, present an actionable invite link / share sheet to onboard that wallet into the app.
 - **Room Roles & Moderation (separate future epic):** dynamic room admins/moderators in a dedicated table (e.g. `room_admins` / `room_roles`), user-created managed private rooms, invite/kick/ban workflows, and role transitions. Auto-created 1-on-1 rooms remain immutable (no admins).
 - **Usage Analytics & Audit Events (telemetry pipeline):** room creation, membership join/leave, and activity timestamps belong in structured telemetry/log streams rather than extra operational columns in SQLite.
 - **Multi-Room Multiplexed Voice (`CALL-90`):** unified per-peer GStreamer audio graph with independent per-room mute over a single WebRTC stream.

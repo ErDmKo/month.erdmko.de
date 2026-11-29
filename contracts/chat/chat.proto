@@ -21,6 +21,10 @@ message ClientFrame {
     ClientVoiceIce        voice_ice        = 11;
     ClientPing            ping             = 12;
     ClientLeaveRoom       leave_room       = 13;
+    ClientCallInitiate    call_initiate    = 14;
+    ClientCallAccept      call_accept      = 15;
+    ClientCallDecline     call_decline     = 16;
+    ClientCallCancel      call_cancel      = 17;
   }
 }
 
@@ -41,6 +45,10 @@ message ServerFrame {
     ServerVoiceIce      voice_ice      = 13;
     ServerVoiceError    voice_error    = 14;
     ServerLeftRoom      left_room      = 15;
+    ServerCallRinging   call_ringing   = 16;
+    ServerCallIncoming  call_incoming  = 17;
+    ServerCallAccepted  call_accepted  = 18;
+    ServerCallEnded     call_ended     = 19;
   }
 }
 
@@ -239,6 +247,63 @@ message ServerVoiceError {
   string request_id = 1;
   string code       = 2;
   int64  room_id    = 3;
+}
+
+// ── Direct 1-on-1 call signaling (wallet-first) ──────────────────────────────
+
+enum CallEndReason {
+  CALL_END_REASON_UNSPECIFIED       = 0;
+  CALL_END_REASON_DECLINED          = 1;
+  CALL_END_REASON_CANCELED          = 2;
+  CALL_END_REASON_TIMEOUT           = 3;
+  CALL_END_REASON_BUSY              = 4;
+  CALL_END_REASON_OFFLINE           = 5;
+  CALL_END_REASON_HANDLED_ELSEWHERE = 6;
+  CALL_END_REASON_NOT_REGISTERED    = 7;
+}
+
+message ClientCallInitiate {
+  string request_id    = 1;
+  string target_wallet = 2;
+}
+
+message ClientCallAccept {
+  string request_id = 1;
+  uint32 call_id    = 2;
+}
+
+message ClientCallDecline {
+  string request_id = 1;
+  uint32 call_id    = 2;
+}
+
+message ClientCallCancel {
+  string request_id = 1;
+  uint32 call_id    = 2;
+}
+
+message ServerCallRinging {
+  string request_id    = 1;
+  uint32 call_id       = 2;
+  string target_wallet = 3;
+}
+
+message ServerCallIncoming {
+  uint32 call_id       = 1;
+  string caller_wallet = 2;
+}
+
+message ServerCallAccepted {
+  string request_id  = 1;
+  uint32 call_id     = 2;
+  string room_slug   = 3;
+  string peer_wallet = 4;
+}
+
+message ServerCallEnded {
+  string        request_id = 1;
+  uint32        call_id    = 2;
+  CallEndReason reason     = 3;
 }
 
 // ── Auth & payment (HTTP binary protobuf) ────────────────────────────────────

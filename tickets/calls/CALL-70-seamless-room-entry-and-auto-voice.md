@@ -17,7 +17,7 @@ weight: 70
 
 ## Goal
 
-When `ServerCallAccepted { room_slug, peer_nickname }` arrives, automatically transition both users into the private 1-on-1 room, start WebRTC voice, handle browser autoplay restrictions gracefully, and display a clear 1-on-1 room header.
+When `ServerCallAccepted { room_slug, peer_wallet }` arrives, automatically transition both users into the private 1-on-1 room, start WebRTC voice, handle browser autoplay restrictions gracefully, and display a clear 1-on-1 room header.
 
 ## Scope
 

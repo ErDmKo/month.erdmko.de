@@ -18,7 +18,7 @@ weight: 60
 
 ## Goal
 
-Connect authenticated, paid users to `GET /ws/chat` on **both** `/chat` (room-less mode) and `/chat/{room_id}`, and provide clean Direct DOM + Signal UI for initiating calls by nickname (or from a room) and answering/declining incoming calls from anywhere in the chat app.
+Connect authenticated, paid users to `GET /ws/chat` on **both** `/chat` (room-less mode) and `/chat/{room_id}` / `/chat/private/{room_id}`, and provide clean Direct DOM + Signal UI for initiating wallet-first calls (`0x...` address, QR-ready) and answering/declining incoming calls from anywhere in the chat app.
 
 ## Scope
 
@@ -26,14 +26,14 @@ Connect authenticated, paid users to `GET /ws/chat` on **both** `/chat` (room-le
 - Extract the WebSocket connect / binary Protobuf encode-decode / `CLIENT_FRAME_PING` heartbeat / session-expiry handling out of `assets/js/chat/chat-ui/init.ts` into a reusable socket controller (`assets/js/chat/protocol/connection.ts` or similar).
 - Mount the socket in **both** entry points:
   - On `/chat` (`assets/js/chat/chat-ui/onboarding.ts`): once `fetchSessionTask` (or completed payment) confirms `has_active_access`, open `/ws/chat` **without** sending `ClientJoin` so the user is immediately online and reachable for calls.
-  - On `/chat/{room_id}` (`assets/js/chat/chat-ui/init.ts`): open `/ws/chat` and send `ClientJoin { room_id, nickname }` as before.
+  - On `/chat/{room_id}` & `/chat/private/{room_id}` (`assets/js/chat/chat-ui/init.ts`): open `/ws/chat` and send `ClientJoin { room_slug }` as before.
 
 ### 2. Call client state & controller (`assets/js/chat/calls/`)
 Follow `assets/js/CODESTYLE.md` (explicit `ctx: Window`, named-index `TupleOf`, Direct DOM + Signals, zero external dependencies):
 - Reactive call state (`idle` | `ringing_out` | `ringing_in` | `connecting`):
-  - Active `callId`, peer nickname, status/error message.
+  - Active `callId: number`, `peerWallet: string`, status/error message.
 - Outgoing actions:
-  - `initiateCall(targetNickname)` → validates lowercase ASCII nickname and triggers `CLIENT_FRAME_CALL_INITIATE`.
+  - `initiateCall(targetWallet)` → strips optional `ethereum:` URI prefix, validates `0x` + 40 hex chars, and triggers `CLIENT_FRAME_CALL_INITIATE`.
   - `cancelCall()` → triggers `CLIENT_FRAME_CALL_CANCEL`.
 - Incoming actions:
   - `acceptCall()` → triggers `CLIENT_FRAME_CALL_ACCEPT`.
@@ -41,17 +41,17 @@ Follow `assets/js/CODESTYLE.md` (explicit `ctx: Window`, named-index `TupleOf`, 
 - Incoming server frame reactions:
   - `SERVER_FRAME_CALL_RINGING` → update state to `ringing_out`.
   - `SERVER_FRAME_CALL_INCOMING` → update state to `ringing_in`, optionally play a subtle Web Audio ringtone if permitted and fire a `Notification` if `ctx.document.hidden` and permission is granted.
-  - `SERVER_FRAME_CALL_ENDED` → reset call state and show a concise status notice (`User is offline`, `User is busy`, `Call declined`, `No answer`, or silently clear on `HANDLED_ELSEWHERE`).
-  - `SERVER_FRAME_CALL_ACCEPTED` → emit accepted event with `{ roomSlug, peerNickname }` for room entry (`CALL-70`).
+  - `SERVER_FRAME_CALL_ENDED` → reset call state and show a concise status notice (`Wallet not registered yet`, `User is offline`, `User is busy`, `Call declined`, `No answer`, or silently clear on `HANDLED_ELSEWHERE`).
+  - `SERVER_FRAME_CALL_ACCEPTED` → emit accepted event with `{ roomSlug, peerWallet }` for room entry (`CALL-70`).
 
 ### 3. Outgoing & incoming UI (`assets/js/chat/calls/template.ts`, `assets/css/style.css`)
 - **Outgoing call controls:**
-  - On `/chat` (visible when `has_active_access`): compact "Call user by nickname" input + **Call** button.
-  - Inside `/chat/{room_id}`: quick **Call** button on messages/participants from other wallets (reuses `senderName` to trigger `initiateCall`).
-  - While `ringing_out`: visible banner showing `Calling <nickname>…` and a **Cancel** button.
+  - On `/chat` (visible when `has_active_access`): compact "Call wallet address (`0x...`)" input + **Call** button.
+  - Inside `/chat/{room_id}`: quick **Call** button on messages from other wallets (uses `sender_id` wallet address to trigger `initiateCall`).
+  - While `ringing_out`: visible banner showing `Calling 0x1234…abcd…` and a **Cancel** button.
 - **Incoming call overlay/banner:**
-  - Fixed accessible banner (`role="alertdialog"`, `aria-live="assertive"`) rendered on both `/chat` and `/chat/{room_id}` whenever `ringing_in` is active:
-    - Shows `<caller_nickname> is calling…` with **Accept** and **Decline** buttons.
+  - Fixed accessible banner (`role="alertdialog"`, `aria-live="assertive"`) rendered on `/chat`, `/chat/{room_id}`, and `/chat/private/{room_id}` whenever `ringing_in` is active:
+    - Shows `0x1234…abcd is calling…` with **Accept** and **Decline** buttons.
 
 ## Implementation Areas
 
@@ -65,7 +65,7 @@ Follow `assets/js/CODESTYLE.md` (explicit `ctx: Window`, named-index `TupleOf`, 
 
 - [ ] Authorized paid user on `/chat` opens `/ws/chat` without sending `ClientJoin` and maintains heartbeat pings.
 - [ ] Unauthenticated / unpaid visitor on `/chat` does **not** open `/ws/chat`.
-- [ ] Submitting a nickname in the Call form sends `ClientCallInitiate`, displays `Calling <nick>…`, and lets the caller cancel (`ClientCallCancel`).
-- [ ] Receiving `ServerCallIncoming` renders the incoming-call banner on both `/chat` and `/chat/{room_id}`; clicking Accept / Decline sends the corresponding frame.
+- [ ] Submitting a wallet address in the Call form sends `ClientCallInitiate`, displays `Calling 0x…`, and lets the caller cancel (`ClientCallCancel`).
+- [ ] Receiving `ServerCallIncoming` renders the incoming-call banner on `/chat` and room pages; clicking Accept / Decline sends the corresponding frame.
 - [ ] Receiving `ServerCallEnded` clears the ringing/incoming UI and maps every `CallEndReason` cleanly (`HANDLED_ELSEWHERE` clears silently).
 - [ ] TypeScript unit tests and Closure Compiler `ADVANCED` bundle build (`bazel test //...`) pass cleanly.

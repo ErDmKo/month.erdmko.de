@@ -10,6 +10,10 @@ import {
     CLIENT_FRAME_DOWNLOAD_REQUEST,
     CLIENT_FRAME_VOICE_JOIN,
     CLIENT_FRAME_VOICE_LEAVE,
+    CLIENT_FRAME_CALL_INITIATE,
+    CLIENT_FRAME_CALL_ACCEPT,
+    CLIENT_FRAME_CALL_DECLINE,
+    CLIENT_FRAME_CALL_CANCEL,
     CLIENT_JOIN_ROOM_SLUG,
     CLIENT_LEAVE_ROOM_ROOM_ID,
     CLIENT_MESSAGE_BODY,
@@ -21,11 +25,16 @@ import {
     CLIENT_DOWNLOAD_REQUEST_ROOM_ID,
     CLIENT_VOICE_JOIN_ROOM_ID,
     CLIENT_VOICE_LEAVE_ROOM_ID,
+    CLIENT_CALL_INITIATE_TARGET_WALLET,
+    CLIENT_CALL_ACCEPT_CALL_ID,
+    CLIENT_CALL_DECLINE_CALL_ID,
+    CLIENT_CALL_CANCEL_CALL_ID,
 } from '@month/gen/chat';
 import type { ClientFramePayload } from '@month/gen/chat';
 import { MAX_MESSAGE_LEN } from '../chat-ui/message-form-handler';
 
 const ROOM_SLUG_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const WALLET_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 
 const validateRoomSlugField = (roomSlug: string): string | null =>
     ROOM_SLUG_RE.test(roomSlug.trim())
@@ -36,6 +45,16 @@ const validateRoomIdField = (roomId: number): string | null =>
     Number.isInteger(roomId) && roomId > 0
         ? null
         : 'Room id must be a positive integer.';
+
+const validateWalletAddressField = (wallet: string): string | null =>
+    WALLET_ADDRESS_RE.test(wallet.trim())
+        ? null
+        : 'Target wallet must be a valid 0x Ethereum address.';
+
+const validateCallIdField = (callId: number): string | null =>
+    Number.isInteger(callId) && callId > 0
+        ? null
+        : 'Call id must be a positive integer.';
 
 export const serializeCommand = (
     ctx: Window,
@@ -117,6 +136,32 @@ export const validateOutgoingCommand = (
     if (variant === CLIENT_FRAME_VOICE_LEAVE) {
         return validateRoomIdField(
             command[CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_VOICE_LEAVE_ROOM_ID]
+        );
+    }
+
+    if (variant === CLIENT_FRAME_CALL_INITIATE) {
+        return validateWalletAddressField(
+            command[CLIENT_FRAME_PAYLOAD_VALUE][
+                CLIENT_CALL_INITIATE_TARGET_WALLET
+            ]
+        );
+    }
+
+    if (variant === CLIENT_FRAME_CALL_ACCEPT) {
+        return validateCallIdField(
+            command[CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_CALL_ACCEPT_CALL_ID]
+        );
+    }
+
+    if (variant === CLIENT_FRAME_CALL_DECLINE) {
+        return validateCallIdField(
+            command[CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_CALL_DECLINE_CALL_ID]
+        );
+    }
+
+    if (variant === CLIENT_FRAME_CALL_CANCEL) {
+        return validateCallIdField(
+            command[CLIENT_FRAME_PAYLOAD_VALUE][CLIENT_CALL_CANCEL_CALL_ID]
         );
     }
 
