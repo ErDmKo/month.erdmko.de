@@ -23,5 +23,12 @@ Source: deployment-readiness review on 2026-11-06, candidate `89bf688`.
 6. [DEPLOY-20](DEPLOY-20-wallet-flow-release-verification.md): complete browser and release-image verification — **Completed**
 7. [DEPLOY-30](DEPLOY-30-client-error-logging.md): forward frontend runtime and wallet errors to server logs ([TELEM-10](../telemetry/TELEM-10-contract-and-logger-removal.md)..[TELEM-40](../telemetry/TELEM-40-chat-error-hooks-and-e2e.md)) — **Completed**
 
+## Production Operations Hardening (2026-11-29 Log Audit)
+
+Follow-up operational work identified during the 2026-11-29 production log audit of `my_app` (`1b3910a`):
+
+1. [DEPLOY-40](DEPLOY-40-bind-http-port-to-loopback.md): bind container HTTP port `8080` to host loopback (`127.0.0.1:8080:8080`) and align `nginx` upstream — **Planned**
+2. [DEPLOY-50](DEPLOY-50-remove-unauthenticated-ws-echo.md): remove legacy unauthenticated echo WebSocket (`GET /ws`) and unused `tennis/server.ts` — **Planned**
+
 [PERF-10](../performance/PERF-10-static-asset-compression.md) tracks the separate static compression improvement.
 It is not a prerequisite for the paid-auth release.

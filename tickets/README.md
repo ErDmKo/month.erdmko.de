@@ -15,6 +15,8 @@ Production was healthy on `0119811` at the time of the review.
 | [DEPLOY-10](deployment/DEPLOY-10-accurate-chat-product-copy.md) | P1 | Correct pricing, authentication, encryption, and indexing claims | Completed |
 | [DEPLOY-20](deployment/DEPLOY-20-wallet-flow-release-verification.md) | P1 | Verify the browser wallet flow and Linux release image | Completed |
 | [DEPLOY-30](deployment/DEPLOY-30-client-error-logging.md) | P2 | Forward frontend runtime and wallet errors to server logs ([TELEM-10..40](telemetry/README.md)) | Completed |
+| [DEPLOY-40](deployment/DEPLOY-40-bind-http-port-to-loopback.md) | P1 | Bind application HTTP port `8080` to loopback only (`127.0.0.1`) | Planned |
+| [DEPLOY-50](deployment/DEPLOY-50-remove-unauthenticated-ws-echo.md) | P1 | Remove legacy unauthenticated echo WebSocket (`GET /ws`) and dead client module | Planned |
 
 See the [deployment backlog](deployment/README.md) for dependencies and release acceptance.
 
