@@ -71,6 +71,8 @@ Paid chat onboarding (`SIWE` + direct ETH transfer) is configured through
 - `MIN_PAYMENT_WEI` (default `1000000000000000` — `0.001 ETH`)
 - `ACCESS_DURATION_SECS` (default `2592000` — 30 days)
 
+For `/chat` product positioning, key differentiators, honest technical boundaries, and target audience notes, see [`docs/chat-positioning.md`](docs/chat-positioning.md).
+
 ### Health & version check
 
 `GET /version` returns `200 OK` along with the git metadata baked into the
