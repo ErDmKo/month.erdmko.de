@@ -58,6 +58,7 @@ import {
     SERVER_CALL_ENDED_REQUEST_ID,
     SERVER_CALL_ENDED_CALL_ID,
     SERVER_CALL_ENDED_REASON,
+    SERVER_CALL_ENDED_MESSAGE,
     CALL_END_REASON_UNSPECIFIED,
     CALL_END_REASON_DECLINED,
     CALL_END_REASON_CANCELED,
@@ -433,11 +434,15 @@ test('call signaling server frames and all CallEndReason variants round-trip', (
     ] as const;
 
     for (const reason of reasons) {
+        const endMsg =
+            reason === CALL_END_REASON_HANDLED_ELSEWHERE
+                ? ''
+                : `reason-${reason}`;
         const endDecoded = decodeServerFrame(
             ctx,
             encodeServerFrame(ctx, [
                 SERVER_FRAME_CALL_ENDED,
-                ['end-1', 42, reason],
+                ['end-1', 42, reason, endMsg],
             ])
         );
         assert.equal(
@@ -457,6 +462,10 @@ test('call signaling server frames and all CallEndReason variants round-trip', (
         assert.equal(
             endDecoded![SERVER_FRAME_PAYLOAD_VALUE][SERVER_CALL_ENDED_REASON],
             reason
+        );
+        assert.equal(
+            endDecoded![SERVER_FRAME_PAYLOAD_VALUE][SERVER_CALL_ENDED_MESSAGE],
+            endMsg
         );
     }
 });

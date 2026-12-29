@@ -26,7 +26,48 @@ import {
     trim,
     validate,
 } from '@month/utils';
-import type { Signal, TupleOf } from '@month/utils';
+import type { ObserverState, Signal, TupleOf } from '@month/utils';
+import {
+    SERVER_ERROR_CODE,
+    SERVER_ERROR_MESSAGE,
+    SERVER_FRAME_ERROR,
+    SERVER_FRAME_PAYLOAD_VALUE,
+    SERVER_FRAME_PAYLOAD_VARIANT,
+} from '@month/gen/chat';
+import type { ClientFramePayload, ServerFramePayload } from '@month/gen/chat';
+import {
+    TELEMETRY_KIND_WS,
+    TELEMETRY_OP_WS_CONNECT,
+    TELEMETRY_OP_WS_DECODE,
+    TELEMETRY_SEVERITY_ERROR,
+    TELEMETRY_SEVERITY_WARN,
+} from '@month/gen/telemetry';
+import type { ChatSocket } from '../protocol/incoming';
+import {
+    CHAT_CONN_CLOSE,
+    CHAT_CONN_DECODE_BYTES,
+    CHAT_CONN_DECODE_ERROR,
+    CHAT_CONN_ERROR,
+    CHAT_CONN_EVENT_TYPE,
+    CHAT_CONN_EVENTS,
+    CHAT_CONN_OPEN,
+    CHAT_CONN_SEND_ERROR,
+    CHAT_CONN_SEND_ERROR_MESSAGE,
+    connectChat,
+    createChatConnection,
+    disconnectChat,
+    isChatConnected,
+} from '../protocol/connection';
+import type { ChatConnEvent } from '../protocol/connection';
+import {
+    CALL_COPY_OFFLINE,
+    callFormTemplate,
+    initCalls,
+    readCallCopy,
+    resetCallSession,
+    setCallIdleError,
+} from '../calls';
+import { emitChatTelemetry, wireIncomingTelemetry } from '../telemetry';
 import {
     $chat__meta,
     $chat__form,
@@ -573,6 +614,10 @@ export const initChatOnboarding = (
     const paymentTermsSig = createStore(formatPaymentTermsSummary(ctx));
     const onboardingState: OnboardingState = [state, roomSig, targetRoom];
     const chatUiObs = observer<ChatUiEvent>();
+    const incoming: ObserverState<ServerFramePayload> = [];
+    const outgoing = observer<ClientFramePayload>();
+    const socket: ChatSocket = [outgoing, incoming];
+    wireIncomingTelemetry(ctx, incoming);
 
     cleanHtml(htmlRoot);
     domCreator(
@@ -580,6 +625,89 @@ export const initChatOnboarding = (
         htmlRoot,
         onboardingTemplate(ctx, chatUiObs, onboardingState, paymentTermsSig)
     );
+
+    const callOnlineSig = createStore(false);
+    const callCopy = readCallCopy(htmlRoot);
+    const calls = initCalls(ctx, socket, htmlRoot, callOnlineSig, callCopy);
+    domCreator(
+        ctx,
+        htmlRoot,
+        callFormTemplate(
+            calls,
+            state[CHAT_UI_STATE_HAS_ACTIVE_ACCESS],
+            callCopy
+        )
+    );
+
+    const connection = createChatConnection(ctx, socket);
+
+    connection[CHAT_CONN_EVENTS](
+        bindArg((event: ChatConnEvent) => {
+            const eventType = event[CHAT_CONN_EVENT_TYPE];
+            if (eventType === CHAT_CONN_OPEN) {
+                callOnlineSig[SIGNAL_SET](true);
+                return;
+            }
+            if (eventType === CHAT_CONN_CLOSE) {
+                callOnlineSig[SIGNAL_SET](false);
+                resetCallSession(calls);
+                if (state[CHAT_UI_STATE_HAS_ACTIVE_ACCESS][SIGNAL_GET]()) {
+                    setCallIdleError(callCopy[CALL_COPY_OFFLINE], calls);
+                }
+                return;
+            }
+            if (eventType === CHAT_CONN_ERROR) {
+                emitChatTelemetry(ctx, [
+                    TELEMETRY_SEVERITY_WARN,
+                    TELEMETRY_KIND_WS,
+                    TELEMETRY_OP_WS_CONNECT,
+                    'Connection error.',
+                    'WS_ERROR',
+                ]);
+                return;
+            }
+            if (eventType === CHAT_CONN_DECODE_ERROR) {
+                emitChatTelemetry(ctx, [
+                    TELEMETRY_SEVERITY_ERROR,
+                    TELEMETRY_KIND_WS,
+                    TELEMETRY_OP_WS_DECODE,
+                    `Malformed ServerFrame (${event[CHAT_CONN_DECODE_BYTES]}B)`,
+                    'MALFORMED_FRAME',
+                ]);
+                return;
+            }
+            if (eventType === CHAT_CONN_SEND_ERROR) {
+                setCallIdleError(event[CHAT_CONN_SEND_ERROR_MESSAGE], calls);
+            }
+        }, on)
+    );
+
+    on((event: ServerFramePayload) => {
+        if (event[SERVER_FRAME_PAYLOAD_VARIANT] !== SERVER_FRAME_ERROR) return;
+        const errVal = event[SERVER_FRAME_PAYLOAD_VALUE];
+        const errCode = errVal[SERVER_ERROR_CODE];
+        if (errCode === 'UNAUTHORIZED' || errCode === 'PAYMENT_REQUIRED') {
+            disconnectChat(ctx, connection);
+            state[CHAT_UI_STATE_HAS_ACTIVE_ACCESS][SIGNAL_SET](false);
+            setCallIdleError(errVal[SERVER_ERROR_MESSAGE], calls);
+        }
+    }, incoming);
+
+    const syncRoomlessSocket = (hasAccess: boolean): void => {
+        if (!hasAccess) {
+            disconnectChat(ctx, connection);
+            return;
+        }
+        if (
+            targetRoom &&
+            isValidNickname(state[CHAT_UI_STATE_NICKNAME][SIGNAL_GET]())
+        ) {
+            return;
+        }
+        if (!isChatConnected(connection)) {
+            connectChat(ctx, connection);
+        }
+    };
 
     const ethEvents = validate(ctx, windowEthereumEventsStruct);
     if (ethEvents) {
@@ -615,7 +743,9 @@ export const initChatOnboarding = (
                 isValidNickname(state[CHAT_UI_STATE_NICKNAME][SIGNAL_GET]())
             ) {
                 navigateToUrl(ctx, `/chat/${encodeURIComponent(targetRoom)}`);
+                return;
             }
+            syncRoomlessSocket(hasAccess);
         }, on)
     );
 

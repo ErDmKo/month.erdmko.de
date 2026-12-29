@@ -423,6 +423,7 @@ test('WebSocket sends CLIENT_FRAME_PING on interval and redirects to onboarding 
                 send(buf: ArrayBuffer) {
                     sentBuffers.push(buf);
                 }
+                close() {}
             },
         },
     });
@@ -487,6 +488,7 @@ test('initChatUi on /chat/private/{slug} redirects revoked session to /chat with
                 onerror?: () => void;
                 constructor(public url: string) {}
                 send(_buf: ArrayBuffer) {}
+                close() {}
             },
         },
     });

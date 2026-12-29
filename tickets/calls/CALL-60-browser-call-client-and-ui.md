@@ -1,7 +1,7 @@
 ---
 title: "Persistent Client WebSocket on /chat and Outgoing/Incoming Call UI"
 ticket: "CALL-60"
-status: "planned"
+status: "completed"
 draft: false
 weight: 60
 ---
@@ -40,9 +40,13 @@ Follow `assets/js/CODESTYLE.md` (explicit `ctx: Window`, named-index `TupleOf`, 
   - `declineCall()` → triggers `CLIENT_FRAME_CALL_DECLINE`.
 - Incoming server frame reactions:
   - `SERVER_FRAME_CALL_RINGING` → update state to `ringing_out`.
-  - `SERVER_FRAME_CALL_INCOMING` → update state to `ringing_in`, optionally play a subtle Web Audio ringtone if permitted and fire a `Notification` if `ctx.document.hidden` and permission is granted.
+  - `SERVER_FRAME_CALL_INCOMING` → update state to `ringing_in` (visual banner only in `CALL-60`; server-provided ringtone audio is deferred to a dedicated ticket).
   - `SERVER_FRAME_CALL_ENDED` → reset call state and show a concise status notice (`Wallet not registered yet`, `User is offline`, `User is busy`, `Call declined`, `No answer`, or silently clear on `HANDLED_ELSEWHERE`).
   - `SERVER_FRAME_CALL_ACCEPTED` → emit accepted event with `{ roomSlug, peerWallet }` for room entry (`CALL-70`).
+- Non-goals (explicitly deferred to separate tickets):
+  - WebSocket auto-reconnect on `/chat`.
+  - Server-provided ringtone audio.
+  - Copy-own-address button & QR-code display/scanning UX.
 
 ### 3. Outgoing & incoming UI (`assets/js/chat/calls/template.ts`, `assets/css/style.css`)
 - **Outgoing call controls:**
@@ -63,9 +67,20 @@ Follow `assets/js/CODESTYLE.md` (explicit `ctx: Window`, named-index `TupleOf`, 
 
 ## Tests and Acceptance
 
-- [ ] Authorized paid user on `/chat` opens `/ws/chat` without sending `ClientJoin` and maintains heartbeat pings.
-- [ ] Unauthenticated / unpaid visitor on `/chat` does **not** open `/ws/chat`.
-- [ ] Submitting a wallet address in the Call form sends `ClientCallInitiate`, displays `Calling 0x…`, and lets the caller cancel (`ClientCallCancel`).
-- [ ] Receiving `ServerCallIncoming` renders the incoming-call banner on `/chat` and room pages; clicking Accept / Decline sends the corresponding frame.
-- [ ] Receiving `ServerCallEnded` clears the ringing/incoming UI and maps every `CallEndReason` cleanly (`HANDLED_ELSEWHERE` clears silently).
-- [ ] TypeScript unit tests and Closure Compiler `ADVANCED` bundle build (`bazel test //...`) pass cleanly.
+- [x] Authorized paid user on `/chat` opens `/ws/chat` without sending `ClientJoin` and maintains heartbeat pings.
+- [x] Unauthenticated / unpaid visitor on `/chat` does **not** open `/ws/chat`.
+- [x] Submitting a wallet address in the Call form sends `ClientCallInitiate`, displays `Calling 0x…`, and lets the caller cancel (`ClientCallCancel`).
+- [x] Receiving `ServerCallIncoming` renders the incoming-call banner on `/chat` and room pages; clicking Accept / Decline sends the corresponding frame.
+- [x] Receiving `ServerCallEnded` clears the ringing/incoming UI and maps every `CallEndReason` cleanly (`HANDLED_ELSEWHERE` clears silently).
+- [x] TypeScript unit tests and Closure Compiler `ADVANCED` bundle build (`bazel test //...`) pass cleanly.
+
+## Result
+
+**Status: DONE**
+
+### Implemented modules
+- `contracts/chat/chat.proto` & `server/src/chat/service.rs` — added `ServerCallEnded.message` (`field 4`) and `call_end_reason_message(reason)` so all call-end notices come directly from the server (empty string for `HANDLED_ELSEWHERE`).
+- `server/templates/{_call_i18n_attrs.html,chat_landing.html,chat.html}` — server-rendered `data-call-*` attributes supplying all Call UI labels so `assets/js/chat/calls/` contains zero hardcoded human prose.
+- `assets/js/chat/protocol/connection.ts` — extracted reusable `createChatConnection` + top-level `connectChat` / `disconnectChat` / `isChatConnected` returning a discriminated `ObserverInstance<ChatConnEvent>` event stream (no callbacks, `isFunction` type guard, 5s `CLIENT_FRAME_PING` heartbeat, no auto-reconnect).
+- `assets/js/chat/calls/{state.ts,template.ts,index.ts,calls.test.ts}` — discriminated union `Signal<CallSession>` (`IDLE | RINGING_OUT | RINGING_IN | ACCEPTED`, making impossible states unrepresentable with atomic `CALL_SESSION_IDLE` reset), numeric request-kind IDs (`1..4`), `ObserverInstance<CallEvent>` (`CALL_EVENT_ACCEPTED`), top-level action functions, Direct DOM Call form & fixed `role="alertdialog"` overlay, and 6 unit tests.
+- `assets/js/chat/chat-ui/{init.ts,onboarding.ts,events.ts}`, `assets/js/chat/messages/{template.ts,handler.ts,init.ts}`, `assets/js/chat/index.ts`, `assets/js/utils/observer.ts`, `assets/css/style.css` — mounted room-less `/ws/chat` on `/chat` for paid users only, wired server-driven Call form & overlay across `/chat` and room pages, added quick **Call** buttons (`data-call-wallet`) on messages from other wallets, and added a store-reset TODO in `utils/observer.ts`.

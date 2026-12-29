@@ -172,6 +172,8 @@ export const isSignal = <T = unknown>(val: unknown): val is ReadonlySignal<T> =>
     typeof val[SIGNAL_GET] === 'function' &&
     typeof val[SIGNAL_OBS] === 'function';
 
+// TODO: Consider adding a default-value / reset helper (e.g. SIGNAL_RESET or createResettableStore)
+// when resetting multi-signal UI state tuples back to their initial values.
 export const createStore = <S>(initial: S): Signal<S> => {
     let state = initial;
     const storeObs = observer<S>();

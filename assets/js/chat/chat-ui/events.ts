@@ -14,6 +14,7 @@ export const CHAT_UI_VOICE_MUTE = 5 as const;
 export const CHAT_UI_VOICE_LEAVE = 6 as const;
 export const CHAT_UI_AUTH_VERIFIED = 7 as const;
 export const CHAT_UI_TELEMETRY = 8 as const;
+export const CHAT_UI_CALL_INITIATE = 9 as const;
 
 // ── Field indices ─────────────────────────────────────────────────────────────
 
@@ -37,6 +38,9 @@ export const CHAT_UI_AUTH_VERIFIED_WALLET = 1 as const;
 
 // CHAT_UI_TELEMETRY: [type, telemetryInput]
 export const CHAT_UI_TELEMETRY_INPUT = 1 as const;
+
+// CHAT_UI_CALL_INITIATE: [type, targetWallet]
+export const CHAT_UI_CALL_TARGET_WALLET = 1 as const;
 
 // ── ChatUiEvent tuple type ────────────────────────────────────────────────────
 
@@ -71,6 +75,10 @@ export type ChatUiEvent =
     | ReadonlyTupleOf<{
           [CHAT_UI_EVENT_TYPE]: typeof CHAT_UI_TELEMETRY;
           [CHAT_UI_TELEMETRY_INPUT]: TelemetryInput;
+      }>
+    | ReadonlyTupleOf<{
+          [CHAT_UI_EVENT_TYPE]: typeof CHAT_UI_CALL_INITIATE;
+          [CHAT_UI_CALL_TARGET_WALLET]: string;
       }>;
 
 export type ChatUiObs = ObserverInstance<ChatUiEvent>;

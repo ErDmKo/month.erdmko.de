@@ -47,7 +47,7 @@ Extend `contracts/chat/chat.proto` with minimal, wallet-first, binary Protobuf f
   - `ServerCallRinging { string request_id = 1; uint32 call_id = 2; string target_wallet = 3; }`
   - `ServerCallIncoming { uint32 call_id = 1; string caller_wallet = 2; }`
   - `ServerCallAccepted { string request_id = 1; uint32 call_id = 2; string room_slug = 3; string peer_wallet = 4; }`
-  - `ServerCallEnded { string request_id = 1; uint32 call_id = 2; CallEndReason reason = 3; }`
+  - `ServerCallEnded { string request_id = 1; uint32 call_id = 2; CallEndReason reason = 3; string message = 4; }`
 
 ### 2. Frame-by-Frame Protocol Reference
 
@@ -83,7 +83,7 @@ Alice (caller)                       Server (CallRegistry)                     B
 | **`ServerCallRinging`** | `request_id`, `call_id`, `target_wallet` | **Server → Caller.** Acknowledgement that `ClientCallInitiate` succeeded: the target is registered, online, and not busy, the server has allocated `call_id`, and the callee's browser is currently ringing. The caller's UI switches to the **outgoing** `"Calling 0x…"` state and stores `call_id` so the caller can cancel it with `ClientCallCancel`. |
 | **`ServerCallIncoming`** | `call_id`, `caller_wallet` | **Server → Callee (all open tabs).** Unsolicited push notification (no `request_id`) telling the recipient that `caller_wallet` is calling them right now. The callee's UI shows the **incoming** `"0x… is calling… [Accept] [Decline]"` overlay and stores `call_id` for `ClientCallAccept` / `ClientCallDecline`. |
 | **`ServerCallAccepted`** | `request_id`, `call_id`, `room_slug`, `peer_wallet` | **Server → Both Caller and accepting Callee tab.** Signals that the call was answered (or matched via simultaneous glare) and delivers the shared private room's `room_slug` so both browsers enter `/chat/private/{room_slug}` and auto-join WebRTC voice (`CALL-70`). |
-| **`ServerCallEnded`** | `request_id`, `call_id`, `reason` | **Server → Caller and/or Callee.** Terminal signal ending a ringing attempt or reporting why `ClientCallInitiate` could not ring (`call_id = 0` when no call was created, e.g. `OFFLINE`, `BUSY`, `NOT_REGISTERED`). Both sides clear their ringing/incoming UI and render a message according to `reason`. |
+| **`ServerCallEnded`** | `request_id`, `call_id`, `reason`, `message` | **Server → Caller and/or Callee.** Terminal signal ending a ringing attempt or reporting why `ClientCallInitiate` could not ring (`call_id = 0` when no call was created, e.g. `OFFLINE`, `BUSY`, `NOT_REGISTERED`). Carries both the numeric `reason` enum for client state branching and the server-authored `message` text (empty for `HANDLED_ELSEWHERE`) so clients do not hardcode human copy. |
 
 > **`ServerCallRinging` vs `ServerCallIncoming` — why two distinct frames?**
 > They represent the **two opposite sides** of the exact same ringing state, with completely different UI, actions, and correlation semantics:

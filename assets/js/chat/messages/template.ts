@@ -5,10 +5,12 @@ import {
     $chat__message_head,
     $chat__message_meta,
     $chat__delete,
+    $chat__call_msg_btn,
     $chat__message_body,
     $chat__attachments,
 } from '@month/gen/styles';
 import type { AttachmentItem } from '@month/gen/chat';
+import { normalizeCallTarget } from '../calls/state';
 
 export type { AttachmentItem } from '@month/gen/chat';
 
@@ -24,9 +26,13 @@ export const chatMessageTemplate = (
     body: string,
     attachments: readonly AttachmentItem[] = [],
     createdAt?: string,
-    isOwn: boolean = false
-) =>
-    genTagName(
+    isOwn: boolean = false,
+    senderId: string = '',
+    callLabel: string = ''
+) => {
+    const callableWallet = isOwn ? null : normalizeCallTarget(senderId);
+    const btnText = callLabel || 'Call';
+    return genTagName(
         'li',
         [
             genClass([$chat__message, isOwn && $chat__message__own]),
@@ -42,6 +48,30 @@ export const chatMessageTemplate = (
                         [genClass($chat__message_meta)],
                         [`${senderName}${createdAt ? ` • ${createdAt}` : ''}`]
                     ),
+                    ...(callableWallet
+                        ? [
+                              genTagName(
+                                  'button',
+                                  [
+                                      genClass($chat__call_msg_btn),
+                                      genAttr('type', 'button'),
+                                      genAttr(
+                                          'data-call-wallet',
+                                          callableWallet
+                                      ),
+                                      genAttr(
+                                          'aria-label',
+                                          `${btnText} ${senderName}`
+                                      ),
+                                      genAttr(
+                                          'title',
+                                          `${btnText} ${senderName}`
+                                      ),
+                                  ],
+                                  [btnText]
+                              ),
+                          ]
+                        : []),
                     ...(isOwn
                         ? [
                               genTagName(
@@ -70,3 +100,4 @@ export const chatMessageTemplate = (
                 : []),
         ]
     );
+};

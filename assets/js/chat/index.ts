@@ -2,8 +2,10 @@ import {
     bindArg,
     noop,
     observer,
+    on,
     once,
     pipe,
+    SIGNAL_OBS,
     taskChain,
     taskFork,
     trigger,
@@ -16,13 +18,36 @@ import {
     TELEMETRY_OP_CHAT_INIT,
     TELEMETRY_SEVERITY_ERROR,
 } from '@month/gen/telemetry';
-import { initChatUi, CHAT_UI_ERROR, CHAT_UI_TELEMETRY } from './chat-ui/init';
+import {
+    initChatUi,
+    CHAT_UI_ERROR,
+    CHAT_UI_EVENT_TYPE,
+    CHAT_UI_INIT,
+    CHAT_UI_INIT_STATE,
+    CHAT_UI_STATE_IS_ONLINE,
+    CHAT_UI_TELEMETRY,
+} from './chat-ui/init';
+import {
+    CHAT_UI_CALL_INITIATE,
+    CHAT_UI_CALL_TARGET_WALLET,
+} from './chat-ui/events';
+import type { ChatUiEvent, ChatUiObs } from './chat-ui/events';
 import { initChatOnboarding } from './chat-ui/onboarding';
-import type { ChatUiObs } from './chat-ui/events';
 import { initMessages } from './messages/init';
 import type { MsgsObs } from './messages/handler';
 import { initAttachments } from './attachments/init';
 import { initVoice } from './voice/index';
+import {
+    CALL_CTX_EVENTS,
+    CALL_ERROR_MESSAGE,
+    CALL_EVENT_ERROR,
+    CALL_EVENT_TYPE,
+    initCalls,
+    initiateCall,
+    readCallCopy,
+    resetCallSession,
+} from './calls';
+import type { CallContext, CallEvent } from './calls';
 import {
     emitChatTelemetry,
     initChatTelemetry,
@@ -78,6 +103,62 @@ const initTemplate = (ctx: Window, root: Element) => {
         taskFork(
             (chatUiObs: ChatUiObs) => {
                 wireChatUiTelemetry(ctx, chatUiObs);
+                const callCopy = readCallCopy(root as HTMLElement);
+                let calls: CallContext | null = null;
+                chatUiObs(
+                    bindArg((event: ChatUiEvent) => {
+                        if (event[CHAT_UI_EVENT_TYPE] === CHAT_UI_INIT) {
+                            const onlineSig =
+                                event[CHAT_UI_INIT_STATE][
+                                    CHAT_UI_STATE_IS_ONLINE
+                                ];
+                            const mounted = initCalls(
+                                ctx,
+                                socket,
+                                root,
+                                onlineSig,
+                                callCopy
+                            );
+                            calls = mounted;
+                            mounted[CALL_CTX_EVENTS](
+                                bindArg((callEvent: CallEvent) => {
+                                    if (
+                                        callEvent[CALL_EVENT_TYPE] ===
+                                        CALL_EVENT_ERROR
+                                    ) {
+                                        chatUiObs(
+                                            bindArg(
+                                                [
+                                                    CHAT_UI_ERROR,
+                                                    callEvent[
+                                                        CALL_ERROR_MESSAGE
+                                                    ],
+                                                ] as const,
+                                                trigger
+                                            )
+                                        );
+                                    }
+                                }, on)
+                            );
+                            onlineSig[SIGNAL_OBS](
+                                bindArg((online: boolean) => {
+                                    if (!online) {
+                                        resetCallSession(mounted);
+                                    }
+                                }, on)
+                            );
+                        } else if (
+                            event[CHAT_UI_EVENT_TYPE] ===
+                                CHAT_UI_CALL_INITIATE &&
+                            calls
+                        ) {
+                            initiateCall(
+                                event[CHAT_UI_CALL_TARGET_WALLET],
+                                calls
+                            );
+                        }
+                    }, on)
+                );
                 pipe(
                     initMessages(ctx, socket, chatUiObs),
                     taskChain((msgsObs: MsgsObs) =>

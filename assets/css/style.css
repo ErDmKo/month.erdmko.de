@@ -731,3 +731,100 @@ a.chat__button:hover {
     font-size: 14px;
     font-weight: 500;
 }
+
+.chat__call-panel {
+    margin-top: 16px;
+    padding: 14px 16px;
+    border: 1px solid #e4e4e7;
+    border-radius: 8px;
+    background: #fafafa;
+}
+
+.chat__call-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.chat__call-row .chat__input {
+    flex: 1 1 260px;
+}
+
+.chat__call-notice {
+    margin: 8px 0 0;
+    color: #52525b;
+    font-size: 14px;
+}
+
+.chat__call-notice:empty {
+    display: none;
+}
+
+.chat__call-overlay {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 1000;
+    max-width: 360px;
+    width: calc(100% - 40px);
+    padding: 16px 18px;
+    border: 1px solid #27272a;
+    border-radius: 10px;
+    background: #18181b;
+    color: #fafafa;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+
+.chat__call-overlay[hidden] {
+    display: none;
+}
+
+.chat__call-banner-text {
+    margin: 0 0 12px;
+    font-size: 15px;
+    font-weight: 500;
+    word-break: break-all;
+}
+
+.chat__call-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.chat__call-btn-accept {
+    border-color: #16a34a;
+    background: #16a34a;
+    color: #ffffff;
+}
+
+.chat__call-btn-accept:hover:not(:disabled) {
+    background: #15803d;
+}
+
+.chat__call-btn-decline {
+    border-color: #dc2626;
+    background: #dc2626;
+    color: #ffffff;
+}
+
+.chat__call-btn-decline:hover:not(:disabled) {
+    background: #b91c1c;
+}
+
+.chat__call-msg-btn {
+    margin-left: auto;
+    padding: 2px 8px;
+    border: 1px solid #d4d4d8;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #18181b;
+    font-size: 12px;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.chat__call-msg-btn:hover {
+    background: #f4f4f5;
+}

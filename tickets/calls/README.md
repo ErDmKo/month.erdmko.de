@@ -13,7 +13,7 @@ The foundation shifts both **live WebSocket connections** and **persisted room/m
 | [CALL-30](CALL-30-direct-rooms-and-acl.md) | P0 | Ownerless private 1-on-1 room creation & closed-room ACL enforcement | Completed |
 | [CALL-40](CALL-40-call-signaling-protobuf-contract.md) | P1 | Call signaling Protobuf contract (`contracts/chat/chat.proto`) & codegen | Completed |
 | [CALL-50](CALL-50-server-call-state-machine.md) | P1 | Server call state machine (`CallRegistry`): ring, accept, decline, cancel, timeout, glare & multi-tab sync | Completed |
-| [CALL-60](CALL-60-browser-call-client-and-ui.md) | P1 | Persistent `/ws/chat` on `/chat` + outgoing & incoming call UI overlay | Planned |
+| [CALL-60](CALL-60-browser-call-client-and-ui.md) | P1 | Persistent `/ws/chat` on `/chat` + outgoing & incoming call UI overlay | Completed |
 | [CALL-70](CALL-70-seamless-room-entry-and-auto-voice.md) | P1 | Seamless 1-on-1 room entry, auto-join voice & browser autoplay fallback | Planned |
 | [CALL-80](CALL-80-e2e-direct-call-verification.md) | P2 | Two-browser E2E tests for 1-on-1 calls, room-less WS & direct-room ACL | Planned |
 | [CALL-90](CALL-90-multi-room-multiplexed-voice.md) | P2 | Multi-room multiplexed GStreamer voice engine (1 stream per user) & per-room mute | Planned |
@@ -58,7 +58,11 @@ The foundation shifts both **live WebSocket connections** and **persisted room/m
 
 ## Deferred / Separate Epics
 
-- **Address Book, Contacts, Trusted Peers & QR-Code Calling (separate future epic):** wallet-indexed contact book supporting two distinct display layers — a user's self-chosen profile nickname and a personal per-user alias assigned by each contact — plus `ethereum:0x...` QR code scanning to initiate calls straight from mobile/desktop, **trusted contacts** (who are exempt from the default 1-hour post-decline call ban), optional permanent blocklist (`blocked_wallets`), and "contacts-only" / Do Not Disturb call policies.
+- **Wallet Address UX & QR-Code Calling (separate ticket):** one-click copy of own `0x...` address on `/chat`, rendering a shareable `ethereum:0x...` QR code for one's own wallet, and camera/image QR-code scanning to initiate calls without typing addresses.
+- **WebSocket Auto-Reconnect on `/chat` (separate ticket):** bounded exponential-backoff reconnect for long-lived room-less `/ws/chat` sessions (stopping immediately on `UNAUTHORIZED` / `PAYMENT_REQUIRED`).
+- **Server-Provided Ringtone Audio (separate ticket):** audible ringtone/ringback delivered via server-hosted audio (static audio asset or server-managed audio flow) with browser autoplay handling.
+- **Generated Multi-Language i18n Contract (separate epic):** Bazel-generated server↔client i18n keys/readers (following the `gen/styles.ts` and `gen/chat.ts` pattern) so Tera templates and frontend modules share a compile-time-verified dictionary across languages.
+- **Address Book, Contacts, Trusted Peers (separate future epic):** wallet-indexed contact book supporting two distinct display layers — a user's self-chosen profile nickname and a personal per-user alias assigned by each contact — **trusted contacts** (who are exempt from the default 1-hour post-decline call ban), optional permanent blocklist (`blocked_wallets`), and "contacts-only" / Do Not Disturb call policies.
 - **Wallet Invite Flow (separate future epic):** when `ClientCallInitiate` returns `CALL_END_REASON_NOT_REGISTERED`, present an actionable invite link / share sheet to onboard that wallet into the app.
 - **Room Roles & Moderation (separate future epic):** dynamic room admins/moderators in a dedicated table (e.g. `room_admins` / `room_roles`), user-created managed private rooms, invite/kick/ban workflows, and role transitions. Auto-created 1-on-1 rooms remain immutable (no admins).
 - **Usage Analytics & Audit Events (telemetry pipeline):** room creation, membership join/leave, and activity timestamps belong in structured telemetry/log streams rather than extra operational columns in SQLite.

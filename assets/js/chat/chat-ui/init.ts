@@ -11,7 +11,6 @@ import {
     trigger,
 } from '../../utils';
 import {
-    CLIENT_FRAME_PING,
     SERVER_FRAME_JOINED,
     SERVER_FRAME_ERROR,
     SERVER_FRAME_PAYLOAD_VARIANT,
@@ -26,13 +25,24 @@ import {
 import {
     CHAT_SOCKET_OUTGOING,
     CHAT_SOCKET_INCOMING,
-    parseBinaryFrame,
 } from '../protocol/incoming';
 import type { ChatSocket } from '../protocol/incoming';
 import {
-    serializeCommand,
-    validateOutgoingCommand,
-} from '../protocol/outgoing';
+    CHAT_CONN_CLOSE,
+    CHAT_CONN_DECODE_BYTES,
+    CHAT_CONN_DECODE_ERROR,
+    CHAT_CONN_ERROR,
+    CHAT_CONN_EVENT_TYPE,
+    CHAT_CONN_EVENTS,
+    CHAT_CONN_OPEN,
+    CHAT_CONN_SEND_ERROR,
+    CHAT_CONN_SEND_ERROR_MESSAGE,
+    connectChat,
+    createChatConnection,
+    disconnectChat,
+    WS_PING_INTERVAL_MS,
+} from '../protocol/connection';
+import type { ChatConnEvent } from '../protocol/connection';
 import { fetchSessionTask, SESSION_STATUS_HAS_ACTIVE_ACCESS } from '../auth';
 import type { SessionStatus } from '../auth';
 import {
@@ -42,7 +52,7 @@ import {
     tryAutoJoin,
 } from './join-form-handler';
 import { GLOBAL_NICKNAME_KEY, navigateToUrl } from './onboarding';
-import type { ServerFramePayload, ClientFramePayload } from '@month/gen/chat';
+import type { ServerFramePayload } from '@month/gen/chat';
 import {
     TELEMETRY_KIND_WS,
     TELEMETRY_OP_WS_CONNECT,
@@ -104,7 +114,7 @@ import {
 } from './events';
 import type { ChatUiEvent, ChatUiObs } from './events';
 
-export const WS_PING_INTERVAL_MS = 5000;
+export { WS_PING_INTERVAL_MS };
 
 // ── initChatUi ────────────────────────────────────────────────────────────────
 
@@ -169,136 +179,84 @@ export const initChatUi =
 
         // ── WebSocket setup ───────────────────────────────────────────────────
 
-        const wsProtocol = ctx.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${wsProtocol}//${ctx.location.host}/ws/chat`;
-        let ws: WebSocket;
-        let pingTimer: number | undefined;
+        const connection = createChatConnection(ctx, socket);
 
-        const clearPingTimer = (): void => {
-            if (
-                pingTimer !== undefined &&
-                typeof ctx.clearInterval === 'function'
-            ) {
-                ctx.clearInterval(pingTimer);
-                pingTimer = undefined;
-            }
-        };
-
-        const connectWs = (): void => {
-            clearPingTimer();
-            if (ws) {
-                ws.onopen = null;
-                ws.onclose = null;
-                ws.onerror = null;
-                ws.onmessage = null;
-                if (typeof ws.close === 'function') {
-                    ws.close();
+        connection[CHAT_CONN_EVENTS](
+            bindArg((event: ChatConnEvent) => {
+                const eventType = event[CHAT_CONN_EVENT_TYPE];
+                if (eventType === CHAT_CONN_OPEN) {
+                    setStatus('online');
+                    const currentNick =
+                        state[CHAT_UI_STATE_NICKNAME][SIGNAL_GET]().trim();
+                    setError(
+                        currentNick
+                            ? getNicknameValidationError(currentNick)
+                            : ''
+                    );
+                    state[CHAT_UI_STATE_IS_ONLINE][SIGNAL_SET](true);
+                    state[CHAT_UI_STATE_IS_JOINED][SIGNAL_SET](false);
+                    state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_SET](false);
+                    chatUiObs(
+                        bindArg([CHAT_UI_JOINED, null] as const, trigger)
+                    );
+                    tryAutoJoin(ctx, outgoing, state);
+                    return;
                 }
-            }
-            ws = new ctx.WebSocket(wsUrl);
-
-            // wire ws.onmessage → incoming (all frames are binary)
-            ws.onmessage = (msg) => {
-                msg.data.arrayBuffer().then((buf: ArrayBuffer) => {
-                    const bytes = new ctx.Uint8Array(buf);
-                    const wsEvent = parseBinaryFrame(ctx, bytes);
-                    if (wsEvent) {
-                        trigger(wsEvent, incoming);
-                    } else if (bytes.length > 0) {
-                        chatUiObs(
-                            bindArg(
-                                [
-                                    CHAT_UI_TELEMETRY,
-                                    [
-                                        TELEMETRY_SEVERITY_ERROR,
-                                        TELEMETRY_KIND_WS,
-                                        TELEMETRY_OP_WS_DECODE,
-                                        `Malformed ServerFrame (${bytes.length}B)`,
-                                        'MALFORMED_FRAME',
-                                    ],
-                                ] as const,
-                                trigger
-                            )
-                        );
-                    }
-                });
-            };
-
-            // ── WS lifecycle ──────────────────────────────────────────────────
-
-            ws.onopen = () => {
-                setStatus('online');
-                const currentNick =
-                    state[CHAT_UI_STATE_NICKNAME][SIGNAL_GET]().trim();
-                setError(
-                    currentNick ? getNicknameValidationError(currentNick) : ''
-                );
-                state[CHAT_UI_STATE_IS_ONLINE][SIGNAL_SET](true);
-                state[CHAT_UI_STATE_IS_JOINED][SIGNAL_SET](false);
-                state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_SET](false);
-                if (typeof ctx.setInterval === 'function') {
-                    pingTimer = ctx.setInterval(() => {
-                        outgoing(
-                            bindArg([CLIENT_FRAME_PING, ['']] as const, trigger)
-                        );
-                    }, WS_PING_INTERVAL_MS);
+                if (eventType === CHAT_CONN_CLOSE) {
+                    setStatus('offline');
+                    state[CHAT_UI_STATE_IS_ONLINE][SIGNAL_SET](false);
+                    state[CHAT_UI_STATE_IS_JOINED][SIGNAL_SET](false);
+                    state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_SET](false);
+                    state[CHAT_UI_STATE_ROOM_ID][SIGNAL_SET](0);
+                    chatUiObs(
+                        bindArg([CHAT_UI_JOINED, null] as const, trigger)
+                    );
+                    return;
                 }
-                chatUiObs(bindArg([CHAT_UI_JOINED, null] as const, trigger));
-                tryAutoJoin(ctx, outgoing, state);
-            };
-
-            ws.onclose = () => {
-                clearPingTimer();
-                setStatus('offline');
-                state[CHAT_UI_STATE_IS_ONLINE][SIGNAL_SET](false);
-                state[CHAT_UI_STATE_IS_JOINED][SIGNAL_SET](false);
-                state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_SET](false);
-                state[CHAT_UI_STATE_ROOM_ID][SIGNAL_SET](0);
-                chatUiObs(bindArg([CHAT_UI_JOINED, null] as const, trigger));
-            };
-
-            ws.onerror = () => {
-                chatUiObs(
-                    bindArg(
-                        [
-                            CHAT_UI_TELEMETRY,
+                if (eventType === CHAT_CONN_ERROR) {
+                    chatUiObs(
+                        bindArg(
                             [
-                                TELEMETRY_SEVERITY_WARN,
-                                TELEMETRY_KIND_WS,
-                                TELEMETRY_OP_WS_CONNECT,
-                                'Connection error.',
-                                'WS_ERROR',
-                            ],
-                        ] as const,
-                        trigger
-                    )
-                );
-                setError('Connection error.');
-            };
-        };
-
-        connectWs();
-
-        // wire outgoing observer → ws.send
-        outgoing(
-            bindArg((command: ClientFramePayload) => {
-                if (ws.readyState !== ws.OPEN) {
-                    setError('Socket is not connected.');
+                                CHAT_UI_TELEMETRY,
+                                [
+                                    TELEMETRY_SEVERITY_WARN,
+                                    TELEMETRY_KIND_WS,
+                                    TELEMETRY_OP_WS_CONNECT,
+                                    'Connection error.',
+                                    'WS_ERROR',
+                                ],
+                            ] as const,
+                            trigger
+                        )
+                    );
+                    setError('Connection error.');
                     return;
                 }
-                const validationError = validateOutgoingCommand(command);
-                if (validationError) {
-                    setError(validationError);
+                if (eventType === CHAT_CONN_DECODE_ERROR) {
+                    chatUiObs(
+                        bindArg(
+                            [
+                                CHAT_UI_TELEMETRY,
+                                [
+                                    TELEMETRY_SEVERITY_ERROR,
+                                    TELEMETRY_KIND_WS,
+                                    TELEMETRY_OP_WS_DECODE,
+                                    `Malformed ServerFrame (${event[CHAT_CONN_DECODE_BYTES]}B)`,
+                                    'MALFORMED_FRAME',
+                                ],
+                            ] as const,
+                            trigger
+                        )
+                    );
                     return;
                 }
-                const frame = serializeCommand(ctx, command);
-                if (!frame) {
-                    setError('Unsupported event type.');
-                    return;
+                if (eventType === CHAT_CONN_SEND_ERROR) {
+                    setError(event[CHAT_CONN_SEND_ERROR_MESSAGE]);
                 }
-                ws.send(frame);
             }, on)
         );
+
+        connectChat(ctx, connection);
 
         // ── WS event reactions (chat-ui owns: joined, global error) ───────────
 
@@ -310,7 +268,7 @@ export const initChatUi =
                     errCode === 'UNAUTHORIZED' ||
                     errCode === 'PAYMENT_REQUIRED'
                 ) {
-                    clearPingTimer();
+                    disconnectChat(ctx, connection);
                     state[CHAT_UI_STATE_IS_JOINED][SIGNAL_SET](false);
                     state[CHAT_UI_STATE_JOIN_IN_FLIGHT][SIGNAL_SET](false);
                     state[CHAT_UI_STATE_HAS_ACTIVE_ACCESS][SIGNAL_SET](false);
@@ -363,7 +321,7 @@ export const initChatUi =
                 } else if (
                     event[CHAT_UI_EVENT_TYPE] === CHAT_UI_AUTH_VERIFIED
                 ) {
-                    connectWs();
+                    connectChat(ctx, connection);
                 }
             }, on)
         );

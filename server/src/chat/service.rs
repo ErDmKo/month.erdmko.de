@@ -654,7 +654,6 @@ pub fn download_chunk_payload(attachment_id: i64, index: u32, data: Vec<u8>) -> 
     }))
 }
 
-#[allow(dead_code)]
 pub fn call_ringing_payload(
     request_id: Option<&str>,
     call_id: u32,
@@ -667,7 +666,6 @@ pub fn call_ringing_payload(
     }))
 }
 
-#[allow(dead_code)]
 pub fn call_incoming_payload(call_id: u32, caller_wallet: &str) -> Vec<u8> {
     server_frame(server_frame::Payload::CallIncoming(ServerCallIncoming {
         call_id,
@@ -675,7 +673,6 @@ pub fn call_incoming_payload(call_id: u32, caller_wallet: &str) -> Vec<u8> {
     }))
 }
 
-#[allow(dead_code)]
 pub fn call_accepted_payload(
     request_id: Option<&str>,
     call_id: u32,
@@ -690,7 +687,19 @@ pub fn call_accepted_payload(
     }))
 }
 
-#[allow(dead_code)]
+pub fn call_end_reason_message(reason: CallEndReason) -> &'static str {
+    match reason {
+        CallEndReason::NotRegistered => "Wallet not registered yet.",
+        CallEndReason::Offline => "User is offline.",
+        CallEndReason::Busy => "User is busy.",
+        CallEndReason::Declined => "Call declined.",
+        CallEndReason::Canceled => "Call canceled.",
+        CallEndReason::Timeout => "No answer.",
+        CallEndReason::HandledElsewhere => "",
+        CallEndReason::Unspecified => "Call ended.",
+    }
+}
+
 pub fn call_ended_payload(
     request_id: Option<&str>,
     call_id: u32,
@@ -700,6 +709,7 @@ pub fn call_ended_payload(
         request_id: request_id.unwrap_or("").to_string(),
         call_id,
         reason: reason as i32,
+        message: call_end_reason_message(reason).to_string(),
     }))
 }
 
@@ -970,6 +980,12 @@ mod tests {
                     assert_eq!(e.request_id, "c-end");
                     assert_eq!(e.call_id, 42);
                     assert_eq!(e.reason(), reason);
+                    assert_eq!(e.message, call_end_reason_message(reason));
+                    if reason == CallEndReason::HandledElsewhere {
+                        assert!(e.message.is_empty());
+                    } else {
+                        assert!(!e.message.is_empty());
+                    }
                 }
                 _ => panic!("expected CallEnded"),
             }

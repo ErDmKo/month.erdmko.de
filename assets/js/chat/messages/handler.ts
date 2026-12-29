@@ -52,7 +52,8 @@ export const renderMessage = (
     list: HTMLUListElement,
     item: ChatItem,
     selfSenderId: string | null,
-    roomId: number = item[CHAT_ITEM_ROOM_ID]
+    roomId: number = item[CHAT_ITEM_ROOM_ID],
+    callLabel: string = ''
 ): void => {
     const attachments = item[CHAT_ITEM_ATTACHMENTS] ?? [];
     const senderId = item[CHAT_ITEM_SENDER_ID];
@@ -66,7 +67,9 @@ export const renderMessage = (
             item[CHAT_ITEM_BODY],
             attachments,
             item[CHAT_ITEM_CREATED_AT],
-            isOwn
+            isOwn,
+            senderId,
+            callLabel
         )
     ) as unknown as MessageRefs;
 

@@ -304,6 +304,7 @@ message ServerCallEnded {
   string        request_id = 1;
   uint32        call_id    = 2;
   CallEndReason reason     = 3;
+  string        message    = 4;
 }
 
 // ── Auth & payment (HTTP binary protobuf) ────────────────────────────────────

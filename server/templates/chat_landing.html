@@ -94,7 +94,7 @@
                 <h2 class="{{ css["chat__cta-title"] }}">{% if target_room %}Unlock &amp; Join #{{ target_room }}{% else %}Connect Wallet &amp; Open a Room{% endif %}</h2>
                 <span class="{{ css["chat__cta-price"] }}">Free SIWE sign-in · {{ payment_amount_display | default(value="0.001 ETH") }} for {{ payment_access_duration_display | default(value="30 days") }}</span>
             </div>
-            <div class="{{ css.chat }} js-chat-onboarding" data-target-room="{{ target_room | default(value="") }}">
+            <div class="{{ css.chat }} js-chat-onboarding" data-target-room="{{ target_room | default(value="") }}" {% include "_call_i18n_attrs.html" %}>
                 {% if target_room %}
                 <div class="{{ css.chat__meta }} {{ css["chat__upload-preview-item"] }}" role="status">
                     <strong>Paid wallet access required to join #{{ target_room }} ({{ payment_amount_display | default(value="0.001 ETH") }} on {{ payment_chain_name | default(value="Ethereum Mainnet") }} for {{ payment_access_duration_display | default(value="30 days") }}) — connect your Ethereum wallet below to sign in free (SIWE) and continue.</strong>

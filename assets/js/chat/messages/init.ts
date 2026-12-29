@@ -33,6 +33,7 @@ import type { ServerFramePayload } from '@month/gen/chat';
 import { renderMessage, makeWaitForMessageId, MSGS_INIT } from './handler';
 import type { MsgsEvent, MsgsObs } from './handler';
 import {
+    CHAT_UI_CALL_INITIATE,
     CHAT_UI_EVENT_TYPE,
     CHAT_UI_INIT,
     CHAT_UI_INIT_REFS,
@@ -84,6 +85,12 @@ export const initMessages =
 
                 const refs = event[CHAT_UI_INIT_REFS];
                 const state = event[CHAT_UI_INIT_STATE];
+                const callHost = refs[CHAT_REF_MESSAGES].closest(
+                    '[data-call-btn]'
+                ) as HTMLElement | null;
+                const callBtnLabel = callHost
+                    ? callHost.dataset['callBtn'] || ''
+                    : '';
 
                 on((wsEvent: ServerFramePayload) => {
                     const currentRoomId =
@@ -107,7 +114,8 @@ export const initMessages =
                                 refs[CHAT_REF_MESSAGES],
                                 item,
                                 selfSenderId,
-                                currentRoomId
+                                currentRoomId,
+                                callBtnLabel
                             );
                         });
                         return;
@@ -131,7 +139,8 @@ export const initMessages =
                                 refs[CHAT_REF_MESSAGES],
                                 item,
                                 selfSenderId,
-                                currentRoomId
+                                currentRoomId,
+                                callBtnLabel
                             );
                         }
                         return;
@@ -159,6 +168,26 @@ export const initMessages =
                     (e: Event) => {
                         const target = e.target as HTMLElement | null;
                         if (!target) return;
+                        const callButton = target.closest(
+                            '[data-call-wallet]'
+                        ) as HTMLElement | null;
+                        if (callButton) {
+                            const callWallet =
+                                callButton.getAttribute('data-call-wallet') ||
+                                '';
+                            if (callWallet) {
+                                chatUiObs(
+                                    bindArg(
+                                        [
+                                            CHAT_UI_CALL_INITIATE,
+                                            callWallet,
+                                        ] as const,
+                                        trigger
+                                    )
+                                );
+                            }
+                            return;
+                        }
                         const button = target.closest(
                             '[data-delete-id]'
                         ) as HTMLElement | null;

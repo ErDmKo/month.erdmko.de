@@ -24,7 +24,7 @@
         Live text &amp; WebRTC voice room <strong>#{{ room_id }}</strong> · <a href="/chat">Explore all chat rooms</a>
     </p>
     {% endif %}
-    <div class="{{ css.chat }} js-chat" data-room-id="{{ room_id }}"></div>
+    <div class="{{ css.chat }} js-chat" data-room-id="{{ room_id }}" {% include "_call_i18n_attrs.html" %}></div>
     <noscript>
         <p>Enable JavaScript to connect to live chat and WebRTC voice, or return to <a href="/chat">all chat rooms</a>.</p>
     </noscript>
