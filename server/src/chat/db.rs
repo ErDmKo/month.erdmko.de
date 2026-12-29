@@ -13,6 +13,8 @@ use crate::chat::service::{
 pub static CHAT_ROOMS_TABLE: &str = "rooms";
 pub static CHAT_ROOM_MEMBERS_TABLE: &str = "room_members";
 pub static CHAT_MESSAGES_TABLE: &str = "messages";
+pub static CHAT_CALL_DECLINE_BANS_TABLE: &str = "call_decline_bans";
+pub const CALL_DECLINE_BAN_DURATION_SECS: i64 = 3600;
 pub const ROOM_VISIBILITY_PUBLIC: &str = "public";
 pub const ROOM_VISIBILITY_PRIVATE: &str = "private";
 
@@ -132,6 +134,25 @@ pub fn init_chat_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     conn.execute(
         format!(
             "CREATE INDEX IF NOT EXISTS idx_messages_sender_id ON {CHAT_MESSAGES_TABLE}(sender_id, id)"
+        )
+        .as_str(),
+        (),
+    )?;
+
+    let call_decline_bans_query = format!(
+        "\
+       CREATE TABLE IF NOT EXISTS {CHAT_CALL_DECLINE_BANS_TABLE} (
+       caller_wallet TEXT NOT NULL,
+       callee_wallet TEXT NOT NULL,
+       expires_at INTEGER NOT NULL,
+       PRIMARY KEY (caller_wallet, callee_wallet)
+    );"
+    );
+    conn.execute(&call_decline_bans_query, ())?;
+
+    conn.execute(
+        format!(
+            "CREATE INDEX IF NOT EXISTS idx_call_decline_bans_expires_at ON {CHAT_CALL_DECLINE_BANS_TABLE}(expires_at)"
         )
         .as_str(),
         (),
@@ -308,7 +329,6 @@ fn generate_private_room_slug() -> String {
     hex::encode(bytes)
 }
 
-#[allow(dead_code)]
 pub fn get_or_create_private_pair_room(
     conn: &mut rusqlite::Connection,
     wallet_1: &str,
@@ -432,6 +452,109 @@ pub fn get_or_create_private_pair_room(
     })?;
 
     Ok(room)
+}
+
+pub fn record_call_decline_ban(
+    conn: &rusqlite::Connection,
+    caller_wallet: &str,
+    callee_wallet: &str,
+    now_unix: i64,
+    duration_secs: i64,
+) -> ChatResult<i64> {
+    let caller = crate::auth::service::normalize_wallet_address(caller_wallet)
+        .map_err(|err| ChatError::validation(err.message()))?;
+    let callee = crate::auth::service::normalize_wallet_address(callee_wallet)
+        .map_err(|err| ChatError::validation(err.message()))?;
+    let expires_at = now_unix.saturating_add(duration_secs.max(1));
+
+    conn.execute(
+        format!(
+            "DELETE FROM {CHAT_CALL_DECLINE_BANS_TABLE}
+             WHERE expires_at <= ?1"
+        )
+        .as_str(),
+        (now_unix,),
+    )
+    .map_err(|err| ChatError::internal("Failed to prune expired call bans.", format!("{err:?}")))?;
+
+    conn.execute(
+        format!(
+            "INSERT INTO {CHAT_CALL_DECLINE_BANS_TABLE} (caller_wallet, callee_wallet, expires_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(caller_wallet, callee_wallet)
+             DO UPDATE SET expires_at = excluded.expires_at"
+        )
+        .as_str(),
+        (&caller, &callee, expires_at),
+    )
+    .map_err(|err| ChatError::internal("Failed to record call decline ban.", format!("{err:?}")))?;
+
+    Ok(expires_at)
+}
+
+pub fn has_active_call_decline_ban(
+    conn: &rusqlite::Connection,
+    caller_wallet: &str,
+    callee_wallet: &str,
+    now_unix: i64,
+) -> ChatResult<bool> {
+    let caller = crate::auth::service::normalize_wallet_address(caller_wallet)
+        .map_err(|err| ChatError::validation(err.message()))?;
+    let callee = crate::auth::service::normalize_wallet_address(callee_wallet)
+        .map_err(|err| ChatError::validation(err.message()))?;
+
+    let expires_at: Option<i64> = rusqlite::OptionalExtension::optional(
+        conn.query_row(
+            format!(
+                "SELECT expires_at
+             FROM {CHAT_CALL_DECLINE_BANS_TABLE}
+             WHERE caller_wallet = ?1 AND callee_wallet = ?2"
+            )
+            .as_str(),
+            (&caller, &callee),
+            |row| row.get(0),
+        ),
+    )
+    .map_err(|err| ChatError::internal("Failed to query call decline ban.", format!("{err:?}")))?;
+
+    match expires_at {
+        Some(ts) if ts > now_unix => Ok(true),
+        Some(_) => {
+            let _ = conn.execute(
+                format!(
+                    "DELETE FROM {CHAT_CALL_DECLINE_BANS_TABLE}
+                     WHERE caller_wallet = ?1 AND callee_wallet = ?2 AND expires_at <= ?3"
+                )
+                .as_str(),
+                (&caller, &callee, now_unix),
+            );
+            Ok(false)
+        }
+        None => Ok(false),
+    }
+}
+
+pub fn clear_call_decline_ban(
+    conn: &rusqlite::Connection,
+    caller_wallet: &str,
+    callee_wallet: &str,
+) -> ChatResult<()> {
+    let caller = crate::auth::service::normalize_wallet_address(caller_wallet)
+        .map_err(|err| ChatError::validation(err.message()))?;
+    let callee = crate::auth::service::normalize_wallet_address(callee_wallet)
+        .map_err(|err| ChatError::validation(err.message()))?;
+
+    conn.execute(
+        format!(
+            "DELETE FROM {CHAT_CALL_DECLINE_BANS_TABLE}
+             WHERE caller_wallet = ?1 AND callee_wallet = ?2"
+        )
+        .as_str(),
+        (&caller, &callee),
+    )
+    .map_err(|err| ChatError::internal("Failed to clear call decline ban.", format!("{err:?}")))?;
+
+    Ok(())
 }
 
 pub fn check_room_access(
@@ -1416,5 +1539,54 @@ mod tests {
             check_room_access(&conn, &room.slug, charlie).unwrap(),
             RoomAccess::Forbidden
         );
+    }
+
+    #[test]
+    fn call_decline_bans_enforce_direction_expiry_pruning_and_clear() {
+        let ctx = setup_ctx();
+        let alice = "0x1111111111111111111111111111111111111111";
+        let bob = "0x2222222222222222222222222222222222222222";
+        let charlie = "0x3333333333333333333333333333333333333333";
+        let conn = ctx.pool.get().expect("pool connection should be available");
+        let t0 = 1_700_000_000_i64;
+
+        assert!(!has_active_call_decline_ban(&conn, alice, bob, t0).unwrap());
+
+        let expires_at =
+            record_call_decline_ban(&conn, alice, bob, t0, CALL_DECLINE_BAN_DURATION_SECS).unwrap();
+        assert_eq!(expires_at, t0 + 3600);
+
+        // Directed: (alice -> bob) is banned, (bob -> alice) is NOT banned.
+        assert!(has_active_call_decline_ban(&conn, alice, bob, t0 + 3599).unwrap());
+        assert!(!has_active_call_decline_ban(&conn, bob, alice, t0 + 1).unwrap());
+
+        // Expired at exactly expires_at and lazily deleted.
+        assert!(!has_active_call_decline_ban(&conn, alice, bob, t0 + 3600).unwrap());
+        let remaining_after_expiry: i64 = conn
+            .query_row(
+                format!("SELECT COUNT(*) FROM {CHAT_CALL_DECLINE_BANS_TABLE}").as_str(),
+                (),
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_after_expiry, 0);
+
+        // Recording a new ban prunes stale rows from other pairs too.
+        record_call_decline_ban(&conn, alice, bob, t0, 10).unwrap();
+        record_call_decline_ban(&conn, charlie, bob, t0 + 20, CALL_DECLINE_BAN_DURATION_SECS)
+            .unwrap();
+        let total_rows: i64 = conn
+            .query_row(
+                format!("SELECT COUNT(*) FROM {CHAT_CALL_DECLINE_BANS_TABLE}").as_str(),
+                (),
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(total_rows, 1);
+
+        // Explicit clear (e.g. reverse call-back) removes active ban immediately.
+        assert!(has_active_call_decline_ban(&conn, charlie, bob, t0 + 21).unwrap());
+        clear_call_decline_ban(&conn, charlie, bob).unwrap();
+        assert!(!has_active_call_decline_ban(&conn, charlie, bob, t0 + 21).unwrap());
     }
 }

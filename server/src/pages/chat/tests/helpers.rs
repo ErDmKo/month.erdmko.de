@@ -10,9 +10,10 @@ pub(super) use std::path::PathBuf;
 pub(super) use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::generated::chat::{
-    ClientDelete, ClientDownloadRequest, ClientFrame, ClientJoin, ClientLeaveRoom, ClientMessage,
-    ClientPing, ClientUploadEnd, ClientUploadStart, ClientVoiceIce, ClientVoiceJoin,
-    ClientVoiceLeave, ClientVoiceOffer, ServerFrame, UploadChunk, client_frame, server_frame,
+    ClientCallAccept, ClientCallCancel, ClientCallDecline, ClientCallInitiate, ClientDelete,
+    ClientDownloadRequest, ClientFrame, ClientJoin, ClientLeaveRoom, ClientMessage, ClientPing,
+    ClientUploadEnd, ClientUploadStart, ClientVoiceIce, ClientVoiceJoin, ClientVoiceLeave,
+    ClientVoiceOffer, ServerFrame, UploadChunk, client_frame, server_frame,
 };
 
 // ── DB / server setup ─────────────────────────────────────────────────────────
@@ -294,6 +295,46 @@ pub(super) fn encode_ping(request_id: &str) -> Vec<u8> {
     ClientFrame {
         payload: Some(client_frame::Payload::Ping(ClientPing {
             request_id: request_id.to_string(),
+        })),
+    }
+    .encode_to_vec()
+}
+
+pub(super) fn encode_call_initiate(request_id: &str, target_wallet: &str) -> Vec<u8> {
+    ClientFrame {
+        payload: Some(client_frame::Payload::CallInitiate(ClientCallInitiate {
+            request_id: request_id.to_string(),
+            target_wallet: target_wallet.to_string(),
+        })),
+    }
+    .encode_to_vec()
+}
+
+pub(super) fn encode_call_accept(request_id: &str, call_id: u32) -> Vec<u8> {
+    ClientFrame {
+        payload: Some(client_frame::Payload::CallAccept(ClientCallAccept {
+            request_id: request_id.to_string(),
+            call_id,
+        })),
+    }
+    .encode_to_vec()
+}
+
+pub(super) fn encode_call_decline(request_id: &str, call_id: u32) -> Vec<u8> {
+    ClientFrame {
+        payload: Some(client_frame::Payload::CallDecline(ClientCallDecline {
+            request_id: request_id.to_string(),
+            call_id,
+        })),
+    }
+    .encode_to_vec()
+}
+
+pub(super) fn encode_call_cancel(request_id: &str, call_id: u32) -> Vec<u8> {
+    ClientFrame {
+        payload: Some(client_frame::Payload::CallCancel(ClientCallCancel {
+            request_id: request_id.to_string(),
+            call_id,
         })),
     }
     .encode_to_vec()

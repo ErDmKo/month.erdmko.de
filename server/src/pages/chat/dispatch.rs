@@ -129,19 +129,22 @@ impl ChatWs {
                 sdp_mline_idx,
             } => self.on_voice_ice(request_id, candidate, sdp_mid, sdp_mline_idx, ctx),
             Ping { request_id } => self.on_ping(request_id, ctx),
-            CallInitiate { request_id, .. }
-            | CallAccept { request_id, .. }
-            | CallDecline { request_id, .. }
-            | CallCancel { request_id, .. } => {
-                Self::send_error(
-                    None,
-                    &self.sender_id,
-                    ctx,
-                    request_id.as_deref(),
-                    "CALLS_NOT_ENABLED",
-                    "Direct call signaling is not enabled yet.",
-                );
-            }
+            CallInitiate {
+                request_id,
+                target_wallet,
+            } => self.on_call_initiate(request_id, target_wallet, ctx),
+            CallAccept {
+                request_id,
+                call_id,
+            } => self.on_call_accept(request_id, call_id, ctx),
+            CallDecline {
+                request_id,
+                call_id,
+            } => self.on_call_decline(request_id, call_id, ctx),
+            CallCancel {
+                request_id,
+                call_id,
+            } => self.on_call_cancel(request_id, call_id, ctx),
         }
     }
 }

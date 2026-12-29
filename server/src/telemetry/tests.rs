@@ -56,6 +56,7 @@ fn spawn_telemetry_server(
             .app_data(state.clone())
             .service(post_telemetry_handler)
     })
+    .workers(2)
     .shutdown_timeout(0)
     .listen(listener)
     .expect("listen")

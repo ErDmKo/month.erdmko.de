@@ -120,9 +120,11 @@ impl ChatWs {
         code: &'static str,
         ctx: &mut ws::WebsocketContext<Self>,
     ) {
-        Self::remove_connection(&self.sender_id, &self.joined_rooms, &ctx.address());
+        let addr = ctx.address();
+        Self::remove_connection(&self.sender_id, &self.joined_rooms, &addr);
         self.joined_rooms.clear();
         self.is_registered = false;
+        self.cleanup_calls_on_disconnect(&addr);
         self.do_voice_leave();
         ctx.close(Some(ws::CloseReason {
             code: ws::CloseCode::Policy,
@@ -224,7 +226,6 @@ impl ChatWs {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn send_to_user(wallet: &str, payload: Vec<u8>) {
         let recipients: Vec<Addr<Self>> = CHAT_ROOMS.user_connections(wallet);
         for addr in recipients {
@@ -232,7 +233,6 @@ impl ChatWs {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn send_to_other_tabs(wallet: &str, except: &Addr<Self>, payload: Vec<u8>) {
         let recipients: Vec<Addr<Self>> = CHAT_ROOMS.other_user_connections(wallet, except);
         for addr in recipients {
@@ -247,9 +247,11 @@ impl ChatWs {
                     "event=chat_timeout sender_id={} reason=heartbeat_failed",
                     act.sender_id
                 );
-                Self::remove_connection(&act.sender_id, &act.joined_rooms, &ctx.address());
+                let addr = ctx.address();
+                Self::remove_connection(&act.sender_id, &act.joined_rooms, &addr);
                 act.joined_rooms.clear();
                 act.is_registered = false;
+                act.cleanup_calls_on_disconnect(&addr);
                 act.do_voice_leave();
                 ctx.close(Some(ws::CloseReason {
                     code: ws::CloseCode::Policy,
@@ -304,10 +306,12 @@ impl Actor for ChatWs {
     }
 
     fn stopped(&mut self, ctx: &mut Self::Context) {
+        let addr = ctx.address();
         if self.is_registered {
-            Self::remove_connection(&self.sender_id, &self.joined_rooms, &ctx.address());
+            Self::remove_connection(&self.sender_id, &self.joined_rooms, &addr);
         }
         self.joined_rooms.clear();
+        self.cleanup_calls_on_disconnect(&addr);
         // Implicit voice leave on disconnect — broadcasts updated voice state to room.
         self.do_voice_leave();
         for upload_id in self.uploads.pending_upload_ids() {

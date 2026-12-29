@@ -42,8 +42,10 @@ Using isolated authenticated + paid browser contexts (Alice, Bob, Charlie) with 
   - Bob opens two tabs on `/chat`; Alice calls Bob → incoming overlay appears in both tabs → Bob accepts on Tab 1 → Tab 2 dismisses its incoming overlay cleanly.
 
 ### 3. Production Nginx reverse-proxy check (pre-deploy)
-- Verify and update the VPS Nginx config before deploying `CALL-10..80` so WebSocket upgrades match `GET /ws/chat` **without** requiring a trailing slash (e.g. `location = /ws/chat` or `location /ws/chat` rather than `location /ws/chat/`), with `Upgrade`, `Connection`, `Host`, `Origin`, `Cookie`, `X-Forwarded-Proto: https`, and proxy buffering disabled.
-- Update `README.md` reverse-proxy documentation from `/ws/chat/...` to `/ws/chat` once verified.
+- **Verified on VPS (`root@erdmko.dev:/etc/nginx/sites-enabled/blog`, lines 30–40):** Nginx already uses `location ^~ /ws/` proxying to `http://localhost:8080` with `proxy_http_version 1.1`, `Upgrade $http_upgrade`, `Connection "upgrade"`, `Host $host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto $scheme`, and `proxy_read_timeout 600s` (with `Cookie` and `Origin` forwarded by default). Because `^~ /ws/` matches exact `GET /ws/chat` without requiring a trailing slash, **no Nginx changes are needed** for `CALL-10..80` (and `/chat/private/{room_id}` is already routed via `location ^~ /`).
+- Remaining items in `CALL-80`:
+  - Update `README.md` reverse-proxy documentation from `/ws/chat/...` to `/ws/chat`.
+  - After deploying `CALL-10..80`, run a live smoke check over `wss://erdmko.dev/ws/chat`.
 
 ## Implementation Areas
 
@@ -51,11 +53,11 @@ Using isolated authenticated + paid browser contexts (Alice, Bob, Charlie) with 
 - `tests/e2e/pages/chat-room.page.ts`
 - `tests/e2e/pages/index.ts`
 - `tests/e2e/suites/direct-calls.test.ts` (new)
-- VPS Nginx config & `README.md`
+- `README.md` (update `/ws/chat/...` → `/ws/chat`)
 
 ## Tests and Acceptance
 
 - [ ] `tests/e2e/suites/page-object-enforcement.test.ts` passes (no raw selectors in test files).
 - [ ] All scenarios in `direct-calls.test.ts` pass reliably under `npm run e2e` / Bazel E2E runner.
-- [ ] VPS Nginx reverse-proxy config forwards WebSocket upgrades on exact `GET /ws/chat` (no trailing slash required), verified over `wss://erdmko.dev/ws/chat`.
+- [x] VPS Nginx reverse-proxy config (`/etc/nginx/sites-enabled/blog`, `location ^~ /ws/`) verified to match exact `GET /ws/chat` without a trailing slash (live `wss://erdmko.dev/ws/chat` smoke check to run after deploy).
 - [ ] Full `bazel test //...` passes.
