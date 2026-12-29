@@ -291,14 +291,13 @@ a:hover {
     color: #09090b;
 }
 
-.chat p,
-.chat li {
+:where(.chat p, .chat li) {
     font-size: 17px;
     line-height: 1.65;
     color: #27272a;
 }
 
-.chat ul {
+:where(.chat ul) {
     padding-left: 22px;
     margin: 0 0 16px;
 }
@@ -740,15 +739,33 @@ a.chat__button:hover {
     background: #fafafa;
 }
 
+.chat__call-panel .chat__form {
+    margin-top: 0;
+}
+
+.chat__call-panel .chat__label {
+    margin-bottom: 0;
+}
+
 .chat__call-row {
     display: flex;
-    align-items: center;
+    align-items: stretch;
     gap: 10px;
     flex-wrap: wrap;
+    margin-top: 6px;
 }
 
 .chat__call-row .chat__input {
     flex: 1 1 260px;
+    width: auto;
+    margin-top: 0;
+}
+
+.chat__call-row .chat__button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
 }
 
 .chat__call-notice {
