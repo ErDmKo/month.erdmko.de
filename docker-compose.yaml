@@ -15,7 +15,7 @@ services:
       ACCESS_DURATION_SECS: "${ACCESS_DURATION_SECS:-157680000}"
       CHAT_DOMAIN: "${CHAT_DOMAIN:-chat.erdmko.dev}"
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
       - "${VOICE_RTP_PORT_MIN}-${VOICE_RTP_PORT_MAX}:${VOICE_RTP_PORT_MIN}-${VOICE_RTP_PORT_MAX}/udp"
     volumes:
       - edk:/app/server/db

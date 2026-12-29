@@ -29,9 +29,10 @@ npm run pub
 ### Voice deployment requirements
 
 Voice runtime settings are defined in `ansible/inventory.yaml`. The deployment
-publishes TCP `8080` and UDP `50000:50100`, and injects `PUBLIC_IP`,
-`RTP_PORT_MIN`, and `RTP_PORT_MAX` into the container. Keep the public IP and
-port range in inventory rather than in the image.
+publishes HTTP TCP `127.0.0.1:8080:8080` (loopback-only behind Nginx) and public
+UDP `50000:50100`, and injects `PUBLIC_IP`, `RTP_PORT_MIN`, and `RTP_PORT_MAX`
+into the container. Keep the public IP and port range in inventory rather than
+in the image.
 
 The Compose stack also sets `GST_DEBUG=3` by default, so GStreamer warnings
 such as `not-linked` flow errors appear in `docker logs my_app`. Override

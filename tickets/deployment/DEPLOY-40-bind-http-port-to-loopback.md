@@ -1,7 +1,7 @@
 ---
 title: "Bind Application HTTP Port 8080 to Loopback Only"
 ticket: "DEPLOY-40"
-status: "planned"
+status: "completed"
 draft: false
 weight: 40
 ---
@@ -41,9 +41,9 @@ Production log audit on 2026-11-29 (`my_app` running commit `1b3910a`, 14.7 days
 
 ## Tests and Acceptance
 
-- [ ] `docker-compose.yaml` binds TCP `8080` to `127.0.0.1:8080:8080` and preserves UDP `${VOICE_RTP_PORT_MIN}-${VOICE_RTP_PORT_MAX}` publishing.
-- [ ] `nginx` config on `erdmko.dev` proxies `/` and `/ws/` to `http://127.0.0.1:8080` and passes `nginx -t` + reload with zero upstream `Connection refused` warnings in `/var/log/nginx/error.log`.
-- [ ] After deploy, `docker port my_app` shows `8080/tcp -> 127.0.0.1:8080` and `ss -tlnp | grep 8080` shows no `0.0.0.0:8080` or `[::]:8080` listener.
-- [ ] Direct external requests to `http://188.68.223.217:8080/` fail to connect (refused/filtered), while `https://erdmko.dev/version`, `/chat`, and `wss://erdmko.dev/ws/chat` continue to work normally.
-- [ ] Container health check (`GET http://127.0.0.1:8080/version` inside container) remains `healthy`.
-- [ ] Post-deploy container logs show only `172.18.0.1` (nginx) and `127.0.0.1` (healthcheck) as client peers, with no direct external scanner IPs or `actix_http::h1::dispatcher` parse-error bursts.
+- [x] `docker-compose.yaml` binds TCP `8080` to `127.0.0.1:8080:8080` and preserves UDP `${VOICE_RTP_PORT_MIN}-${VOICE_RTP_PORT_MAX}` publishing.
+- [x] `nginx` config on `erdmko.dev` proxies `/` and `/ws/` to `http://127.0.0.1:8080` and passes `nginx -t` + reload with zero upstream `Connection refused` warnings in `/var/log/nginx/error.log`.
+- [x] After deploy, `docker port my_app` shows `8080/tcp -> 127.0.0.1:8080` and `ss -tlnp | grep 8080` shows no `0.0.0.0:8080` or `[::]:8080` listener.
+- [x] Direct external requests to `http://188.68.223.217:8080/` fail to connect (refused/filtered), while `https://erdmko.dev/version`, `https://chat.erdmko.dev/`, and `wss://chat.erdmko.dev/ws/chat` continue to work normally.
+- [x] Container health check (`GET http://127.0.0.1:8080/version` inside container) remains `healthy`.
+- [x] Post-deploy container logs show only `172.18.0.1` (nginx) and `127.0.0.1` (healthcheck) as client peers, with no direct external scanner IPs or `actix_http::h1::dispatcher` parse-error bursts.
