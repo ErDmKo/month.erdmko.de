@@ -85,14 +85,13 @@ import {
 } from '@month/gen/styles';
 import {
     fetchSessionTask,
-    formatAccessDuration,
-    formatChainName,
-    formatWeiAsEth,
     getActivePaymentConfig,
     parseChainId,
     PAYMENT_CONFIG_CHAIN_ID,
-    PAYMENT_CONFIG_DURATION_SECS,
-    PAYMENT_CONFIG_MIN_WEI_HEX,
+    PAYMENT_CONFIG_CHAIN_NAME,
+    PAYMENT_CONFIG_DURATION_DISPLAY,
+    PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY,
+    readPaymentConfigFromDom,
     SESSION_STATUS_HAS_ACTIVE_ACCESS,
     SESSION_STATUS_NICKNAME,
     updateNicknameTask,
@@ -252,7 +251,8 @@ export const handleOnboardingSubmit = (
 
 export const formatPaymentTermsSummary = (ctx: Window): string => {
     const cfg = getActivePaymentConfig(ctx);
-    return `${formatWeiAsEth(cfg[PAYMENT_CONFIG_MIN_WEI_HEX])} on ${formatChainName(cfg[PAYMENT_CONFIG_CHAIN_ID])} for ${formatAccessDuration(cfg[PAYMENT_CONFIG_DURATION_SECS])}`;
+    if (!cfg) return '';
+    return `${cfg[PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY]} on ${cfg[PAYMENT_CONFIG_CHAIN_NAME]} for ${cfg[PAYMENT_CONFIG_DURATION_DISPLAY]}`;
 };
 
 export const onboardingTemplate = (
@@ -295,7 +295,8 @@ export const onboardingTemplate = (
     );
     const pendingTxHref = mapSignal((pendingTx: string) => {
         if (!pendingTx) return '#';
-        const chainId = getActivePaymentConfig(ctx)[PAYMENT_CONFIG_CHAIN_ID];
+        const cfg = getActivePaymentConfig(ctx);
+        const chainId = cfg ? cfg[PAYMENT_CONFIG_CHAIN_ID] : 0;
         const host =
             chainId === 11155111 ? 'sepolia.etherscan.io' : 'etherscan.io';
         return `https://${host}/tx/${pendingTx}`;
@@ -312,17 +313,19 @@ export const onboardingTemplate = (
             }
             if (!connected) {
                 const currentTerms = formatPaymentTermsSummary(ctx) || terms;
+                const suffix = currentTerms ? ` (${currentTerms})` : '';
                 return targetRoom
-                    ? `Authorization required to join #${targetRoom} — connect your Ethereum wallet for free SIWE sign-in, then unlock access (${currentTerms}).`
-                    : `Authorization required — connect your Ethereum wallet for free SIWE sign-in, then unlock access (${currentTerms}).`;
+                    ? `Authorization required to join #${targetRoom} — connect your Ethereum wallet for free SIWE sign-in, then unlock access${suffix}.`
+                    : `Authorization required — connect your Ethereum wallet for free SIWE sign-in, then unlock access${suffix}.`;
             }
             if (pendingTx) {
                 return `Pending payment (${pendingTx.slice(0, 10)}...) — waiting for onchain confirmation or click Pay & Unlock Chat to retry without sending a second transfer.`;
             }
             const currentTerms = formatPaymentTermsSummary(ctx) || terms;
+            const suffix = currentTerms ? ` (${currentTerms})` : '';
             return targetRoom
-                ? `Paid access required to join #${targetRoom} (${currentTerms}) — choose your nickname and unlock chat access below to continue.`
-                : `Paid access required (${currentTerms}) — choose your nickname and unlock chat access below to join chat rooms.`;
+                ? `Paid access required to join #${targetRoom}${suffix} — choose your nickname and unlock chat access below to continue.`
+                : `Paid access required${suffix} — choose your nickname and unlock chat access below to join chat rooms.`;
         },
         combineSignals(
             combineSignals(
@@ -575,12 +578,15 @@ export const handleChainChanged = (
     state: ChatUiState,
     rawChainId: unknown
 ): void => {
-    const expectedChainId =
-        getActivePaymentConfig(ctx)[PAYMENT_CONFIG_CHAIN_ID];
+    const cfg = getActivePaymentConfig(ctx);
+    if (!cfg) return;
+    const expectedChainId = cfg[PAYMENT_CONFIG_CHAIN_ID];
+    const expectedChainName =
+        cfg[PAYMENT_CONFIG_CHAIN_NAME] || `Chain ${expectedChainId}`;
     const nextChainId = parseChainId(rawChainId);
     if (nextChainId !== 0 && nextChainId !== expectedChainId) {
         state[CHAT_UI_STATE_ERROR][SIGNAL_SET](
-            `Switch your wallet network to ${formatChainName(expectedChainId)} (chain ID ${expectedChainId}) to continue.`
+            `Switch your wallet network to ${expectedChainName} (chain ID ${expectedChainId}) to continue.`
         );
     } else if (nextChainId === expectedChainId) {
         state[CHAT_UI_STATE_ERROR][SIGNAL_SET]('');
@@ -613,6 +619,7 @@ export const initChatOnboarding = (
     root: Element
 ): OnboardingState => {
     const htmlRoot = root as HTMLDivElement;
+    readPaymentConfigFromDom(ctx, htmlRoot);
     const targetRoom = sanitizeRoomSlug(htmlRoot.dataset['targetRoom'] || '');
     const savedNickname = ctx.localStorage.getItem(GLOBAL_NICKNAME_KEY);
     const state = createChatUiState(

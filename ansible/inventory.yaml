@@ -7,7 +7,7 @@ all:
         eth_rpc_url: https://ethereum-rpc.publicnode.com
         payment_recipient_address: "0xeff121f128e0e64c0e64ae8eb6eb042a0e5aa81c"
         min_payment_wei: "1000000000000000"
-        access_duration_secs: 2592000
+        access_duration_secs: 157680000
     children:
         web:
             hosts:

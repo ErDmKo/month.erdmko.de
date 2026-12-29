@@ -58,6 +58,12 @@ describe('paid wallet onboarding & security E2E', () => {
             await onboarding.waitForNotice(
                 `Authorization required to join #${roomId}`
             );
+            await onboarding.waitForNotice(
+                '0.001 ETH on Ethereum Mainnet for 5 years'
+            );
+            const defaultHtml = await onboarding.htmlContent();
+            expect(defaultHtml).toContain('5 years');
+            expect(defaultHtml).not.toContain('30 days');
 
             // 2. Connect Wallet -> real EIP-4361 SIWE personal_sign + binary protobuf /auth/nonce & /auth/verify
             await onboarding.connectWallet();
@@ -280,6 +286,9 @@ describe('paid wallet onboarding & security E2E', () => {
             expect(htmlText).toContain('Sepolia Testnet');
             expect(htmlText).toContain('0.002 ETH');
             expect(htmlText).toContain('7 days');
+            await onboarding1.waitForNotice(
+                '0.002 ETH on Sepolia Testnet for 7 days'
+            );
 
             await onboarding1.connectWallet();
             await onboarding1.waitForConnectedWallet(wallet.address);

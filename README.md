@@ -69,7 +69,7 @@ Paid chat onboarding (`SIWE` + direct ETH transfer) is configured through
 - `ETH_RPC_URL` (default `https://ethereum-rpc.publicnode.com`; kept server-side only and never exposed to browsers)
 - `PAYMENT_RECIPIENT_ADDRESS` (default `0xeff121f128e0e64c0e64ae8eb6eb042a0e5aa81c`)
 - `MIN_PAYMENT_WEI` (default `1000000000000000` — `0.001 ETH`)
-- `ACCESS_DURATION_SECS` (default `2592000` — 30 days)
+- `ACCESS_DURATION_SECS` (default `157680000` — 5 years)
 
 For `/chat` product positioning, key differentiators, honest technical boundaries, and target audience notes, see [`docs/chat-positioning.md`](docs/chat-positioning.md).
 

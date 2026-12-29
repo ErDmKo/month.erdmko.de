@@ -10,18 +10,11 @@ import {
 } from '@month/gen/chat';
 import type { ClaimPaymentResponsePayload } from '@month/gen/chat';
 import {
-    DEFAULT_ACCESS_DURATION_SECS,
-    DEFAULT_CHAIN_ID,
-    DEFAULT_PAYMENT_VALUE_HEX,
     ensureWalletChainTask,
-    formatAccessDuration,
     formatChainIdHex,
-    formatChainName,
-    formatWeiAsEth,
     normalizeTxHash,
     normalizeWalletAddress,
     parseChainId,
-    RECIPIENT_WALLET_ADDRESS,
     requestAccountsTask,
     sendPaymentTransactionTask,
     signSiweMessageTask,
@@ -40,9 +33,14 @@ import {
     NONCE_CHALLENGE_SIWE_MESSAGE,
     NONCE_CHALLENGE_WALLET,
     PAYMENT_CONFIG_CHAIN_ID,
+    PAYMENT_CONFIG_CHAIN_NAME,
+    PAYMENT_CONFIG_DURATION_DISPLAY,
     PAYMENT_CONFIG_DURATION_SECS,
+    PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY,
     PAYMENT_CONFIG_MIN_WEI_HEX,
     PAYMENT_CONFIG_RECIPIENT,
+    readPaymentConfigFromDom,
+    requirePaymentConfig,
     SESSION_STATUS_ACCESS_UNTIL,
     SESSION_STATUS_HAS_ACTIVE_ACCESS,
     SESSION_STATUS_NICKNAME,
@@ -62,16 +60,10 @@ export {
     claimPaymentOutcomeMessage,
     claimPaymentProtoTask,
     claimPaymentTask,
-    DEFAULT_ACCESS_DURATION_SECS,
-    DEFAULT_CHAIN_ID,
-    DEFAULT_PAYMENT_VALUE_HEX,
     ensureWalletChainTask,
     fetchNonceTask,
     fetchSessionTask,
-    formatAccessDuration,
     formatChainIdHex,
-    formatChainName,
-    formatWeiAsEth,
     getActivePaymentConfig,
     NONCE_CHALLENGE_EXPIRES_AT,
     NONCE_CHALLENGE_NONCE,
@@ -81,10 +73,14 @@ export {
     normalizeWalletAddress,
     parseChainId,
     PAYMENT_CONFIG_CHAIN_ID,
+    PAYMENT_CONFIG_CHAIN_NAME,
+    PAYMENT_CONFIG_DURATION_DISPLAY,
     PAYMENT_CONFIG_DURATION_SECS,
+    PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY,
     PAYMENT_CONFIG_MIN_WEI_HEX,
     PAYMENT_CONFIG_RECIPIENT,
-    RECIPIENT_WALLET_ADDRESS,
+    readPaymentConfigFromDom,
+    requirePaymentConfig,
     requestAccountsTask,
     sendPaymentTransactionTask,
     SESSION_STATUS_ACCESS_UNTIL,
@@ -105,16 +101,21 @@ export const savePendingPaymentTx = (
     valueHex?: string,
     chainId?: number
 ): string => {
-    const cfg = getActivePaymentConfig(ctx);
+    const cfg =
+        toWallet !== undefined &&
+        valueHex !== undefined &&
+        chainId !== undefined
+            ? null
+            : requirePaymentConfig(ctx);
     const normWallet = normalizeWalletAddress(walletAddress);
     const normTx = normalizeTxHash(txHash);
     const normTo = normalizeWalletAddress(
-        toWallet ?? cfg[PAYMENT_CONFIG_RECIPIENT]
+        toWallet ?? cfg![PAYMENT_CONFIG_RECIPIENT]
     );
-    const normValue = (valueHex ?? cfg[PAYMENT_CONFIG_MIN_WEI_HEX])
+    const normValue = (valueHex ?? cfg![PAYMENT_CONFIG_MIN_WEI_HEX])
         .trim()
         .toLowerCase();
-    const resolvedChainId = chainId ?? cfg[PAYMENT_CONFIG_CHAIN_ID];
+    const resolvedChainId = chainId ?? cfg![PAYMENT_CONFIG_CHAIN_ID];
     ctx.localStorage.setItem(
         PENDING_PAYMENT_STORAGE_KEY,
         `${normTx}|${normWallet}|${normTo}|${normValue}|${resolvedChainId}`
@@ -132,13 +133,13 @@ export const loadPendingPaymentTx = (
     const raw = ctx.localStorage.getItem(PENDING_PAYMENT_STORAGE_KEY);
     if (!raw) return '';
     const cfg = getActivePaymentConfig(ctx);
-    const expectedTo = (toWallet ?? cfg[PAYMENT_CONFIG_RECIPIENT])
-        .trim()
-        .toLowerCase();
-    const expectedValue = (valueHex ?? cfg[PAYMENT_CONFIG_MIN_WEI_HEX])
-        .trim()
-        .toLowerCase();
-    const expectedChainId = String(chainId ?? cfg[PAYMENT_CONFIG_CHAIN_ID]);
+    const rawTo = toWallet ?? cfg?.[PAYMENT_CONFIG_RECIPIENT];
+    const rawValue = valueHex ?? cfg?.[PAYMENT_CONFIG_MIN_WEI_HEX];
+    const rawChainId = chainId ?? cfg?.[PAYMENT_CONFIG_CHAIN_ID];
+    if (!rawTo || !rawValue || !rawChainId) return '';
+    const expectedTo = rawTo.trim().toLowerCase();
+    const expectedValue = rawValue.trim().toLowerCase();
+    const expectedChainId = String(rawChainId);
     const [storedTx, storedWallet, storedTo, storedValue, storedChain] =
         raw.split('|');
     if (
@@ -146,7 +147,7 @@ export const loadPendingPaymentTx = (
         storedWallet === walletAddress.trim().toLowerCase() &&
         storedTo === expectedTo &&
         storedValue === expectedValue &&
-        (storedChain ?? String(DEFAULT_CHAIN_ID)) === expectedChainId
+        storedChain === expectedChainId
     ) {
         return storedTx;
     }
@@ -172,14 +173,17 @@ const signAndVerifyChallengeTask = (
 const verifyChallengeOnChainTask = (
     ctx: Window,
     challenge: NonceChallenge
-): Task<SessionStatus> =>
-    pipe(
+): Task<SessionStatus> => {
+    const cfg = requirePaymentConfig(ctx);
+    return pipe(
         ensureWalletChainTask(
             ctx,
-            getActivePaymentConfig(ctx)[PAYMENT_CONFIG_CHAIN_ID]
+            cfg[PAYMENT_CONFIG_CHAIN_ID],
+            cfg[PAYMENT_CONFIG_CHAIN_NAME]
         ),
         taskChain(bindArgs([ctx, challenge], signAndVerifyChallengeTask))
     );
+};
 
 export const connectAndSignInTask = (ctx: Window): Task<SessionStatus> =>
     pipe(
@@ -321,10 +325,16 @@ export const payAndClaimTask = (
     pollIntervalMs: number = DEFAULT_CLAIM_POLL_INTERVAL_MS,
     targetChainId?: number
 ): Task<SessionStatus> => {
-    const cfg = getActivePaymentConfig(ctx);
-    const resolvedTo = toWallet ?? cfg[PAYMENT_CONFIG_RECIPIENT];
-    const resolvedValue = valueHex ?? cfg[PAYMENT_CONFIG_MIN_WEI_HEX];
-    const resolvedChainId = targetChainId ?? cfg[PAYMENT_CONFIG_CHAIN_ID];
+    const cfg =
+        toWallet !== undefined &&
+        valueHex !== undefined &&
+        targetChainId !== undefined
+            ? getActivePaymentConfig(ctx)
+            : requirePaymentConfig(ctx);
+    const resolvedTo = toWallet ?? cfg![PAYMENT_CONFIG_RECIPIENT];
+    const resolvedValue = valueHex ?? cfg![PAYMENT_CONFIG_MIN_WEI_HEX];
+    const resolvedChainId = targetChainId ?? cfg![PAYMENT_CONFIG_CHAIN_ID];
+    const resolvedChainName = cfg ? cfg[PAYMENT_CONFIG_CHAIN_NAME] : undefined;
     const existingPendingTx = loadPendingPaymentTx(
         ctx,
         fromWallet,
@@ -341,7 +351,8 @@ export const payAndClaimTask = (
                   fromWallet,
                   resolvedTo,
                   resolvedValue,
-                  resolvedChainId
+                  resolvedChainId,
+                  resolvedChainName
               ),
         taskChain(
             bindArgs(

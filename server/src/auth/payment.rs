@@ -118,7 +118,16 @@ impl PaymentConfig {
     }
 
     pub fn access_duration_display(&self) -> String {
+        const SECS_PER_YEAR: i64 = 365 * 86_400;
         let secs = self.access_duration_secs.max(0);
+        if secs > 0 && secs % SECS_PER_YEAR == 0 {
+            let years = secs / SECS_PER_YEAR;
+            return if years == 1 {
+                "1 year".to_string()
+            } else {
+                format!("{years} years")
+            };
+        }
         if secs > 0 && secs % 86_400 == 0 {
             let days = secs / 86_400;
             return if days == 1 {
@@ -156,6 +165,9 @@ impl PaymentConfig {
             recipient_address: self.recipient_address.clone(),
             min_payment_wei: self.min_payment_wei_hex(),
             access_duration_secs: self.access_duration_secs,
+            chain_name: self.chain_name(),
+            min_payment_display: self.min_payment_eth_display(),
+            access_duration_display: self.access_duration_display(),
         }
     }
 }
@@ -673,6 +685,18 @@ mod tests {
         assert_eq!(cfg.chain_name(), "Ethereum Mainnet");
         assert_eq!(cfg.min_payment_eth_amount(), "0.001");
         assert_eq!(cfg.min_payment_eth_display(), "0.001 ETH");
+        assert_eq!(cfg.access_duration_display(), "5 years");
+
+        let proto = cfg.to_proto();
+        assert_eq!(proto.chain_id, 1);
+        assert_eq!(proto.chain_name, "Ethereum Mainnet");
+        assert_eq!(proto.min_payment_display, "0.001 ETH");
+        assert_eq!(proto.access_duration_display, "5 years");
+
+        cfg.access_duration_secs = 365 * 86_400;
+        assert_eq!(cfg.access_duration_display(), "1 year");
+
+        cfg.access_duration_secs = 30 * 86_400;
         assert_eq!(cfg.access_duration_display(), "30 days");
 
         cfg.chain_id = 11_155_111;

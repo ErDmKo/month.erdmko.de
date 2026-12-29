@@ -260,7 +260,15 @@ test('initChatOnboarding opens room-less /ws/chat with heartbeat for paid user a
                         'alice',
                         1_900_000_000,
                         true,
-                        [1, ALICE_WALLET, '1000000000000000', 2_592_000]
+                        [
+                            1,
+                            ALICE_WALLET,
+                            '0x38d7ea4c68000',
+                            157_680_000,
+                            'Ethereum Mainnet',
+                            '0.001 ETH',
+                            '5 years',
+                        ]
                     );
                     return {
                         ok: true,
@@ -399,7 +407,15 @@ test('initChatOnboarding does NOT open /ws/chat for unauthenticated or unpaid vi
                         'alice',
                         0,
                         false,
-                        [1, ALICE_WALLET, '1000000000000000', 2_592_000]
+                        [
+                            1,
+                            ALICE_WALLET,
+                            '0x38d7ea4c68000',
+                            157_680_000,
+                            'Ethereum Mainnet',
+                            '0.001 ETH',
+                            '5 years',
+                        ]
                     );
                     return {
                         ok: true,
@@ -701,7 +717,15 @@ test('initChatRoom leaves active voice and navigates to private room on ServerCa
         'alice',
         1_795_592_000,
         true,
-        [1, ALICE_WALLET, '1000000000000000', 2_592_000]
+        [
+            1,
+            ALICE_WALLET,
+            '0x38d7ea4c68000',
+            157_680_000,
+            'Ethereum Mainnet',
+            '0.001 ETH',
+            '5 years',
+        ]
     );
     (ctx as unknown as Record<string, unknown>)['fetch'] = async () => ({
         ok: true,

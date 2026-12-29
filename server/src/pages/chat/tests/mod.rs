@@ -147,6 +147,13 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     assert!(html.contains("Sepolia Testnet"));
     assert!(html.contains("7 days"));
     assert!(html.contains("0x2222222222222222222222222222222222222222"));
+    assert!(html.contains("data-payment-chain-id=\"11155111\""));
+    assert!(html.contains("data-payment-chain-name=\"Sepolia Testnet\""));
+    assert!(html.contains("data-payment-recipient=\"0x2222222222222222222222222222222222222222\""));
+    assert!(html.contains("data-payment-min-wei-hex=\"0x71afd498d0000\""));
+    assert!(html.contains("data-payment-amount-display=\"0.002 ETH\""));
+    assert!(html.contains("data-payment-duration-secs=\"604800\""));
+    assert!(html.contains("data-payment-duration-display=\"7 days\""));
     assert!(html.contains("No Phone Number, Email, or KYC"));
     assert!(html.contains("No Bank Cards"));
     assert!(html.contains("Nothing to Install"));

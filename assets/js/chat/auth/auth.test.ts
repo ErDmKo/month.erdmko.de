@@ -55,14 +55,12 @@ import {
     CHAT_UI_STATE_WALLET_ADDRESS,
 } from '../chat-ui/state';
 import {
+    applyPaymentConfig,
     claimPaymentTask,
     connectAndSignInTask,
-    DEFAULT_ACCESS_DURATION_SECS,
-    DEFAULT_CHAIN_ID,
-    DEFAULT_PAYMENT_VALUE_HEX,
     fetchNonceTask,
     fetchSessionTask,
-    formatAccessDuration,
+    getActivePaymentConfig,
     loadPendingPaymentTx,
     NONCE_CHALLENGE_EXPIRES_AT,
     NONCE_CHALLENGE_NONCE,
@@ -71,8 +69,16 @@ import {
     normalizeTxHash,
     normalizeWalletAddress,
     payAndClaimTask,
-    RECIPIENT_WALLET_ADDRESS,
+    PAYMENT_CONFIG_CHAIN_ID,
+    PAYMENT_CONFIG_CHAIN_NAME,
+    PAYMENT_CONFIG_DURATION_DISPLAY,
+    PAYMENT_CONFIG_DURATION_SECS,
+    PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY,
+    PAYMENT_CONFIG_MIN_WEI_HEX,
+    PAYMENT_CONFIG_RECIPIENT,
+    readPaymentConfigFromDom,
     requestAccountsTask,
+    requirePaymentConfig,
     savePendingPaymentTx,
     sendPaymentTransactionTask,
     SESSION_STATUS_ACCESS_UNTIL,
@@ -87,17 +93,23 @@ import type { EthereumRequestArgs } from './wallet';
 
 const SAMPLE_WALLET_MIXED = '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf';
 const SAMPLE_WALLET_LOWER = '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf';
+const SAMPLE_RECIPIENT = '0xeff121f128e0e64c0e64ae8eb6eb042a0e5aa81c';
+const SAMPLE_MIN_WEI_HEX = '0x38d7ea4c68000';
+const SAMPLE_FIVE_YEARS_SECS = 5 * 365 * 24 * 60 * 60;
 const SAMPLE_NONCE = 'a1b2c3d4e5f60123456789abcdef0123';
 const SAMPLE_SIG = `0x${'11'.repeat(64)}1b`;
 const SAMPLE_TX_HASH = `0x${'ab'.repeat(32)}`;
 
 const protoCtx = createTestWindow();
 
-const DEFAULT_PROTO_PAYMENT_CFG: AuthPaymentConfig = [
-    DEFAULT_CHAIN_ID,
-    RECIPIENT_WALLET_ADDRESS.toLowerCase(),
-    DEFAULT_PAYMENT_VALUE_HEX,
-    DEFAULT_ACCESS_DURATION_SECS,
+const SAMPLE_PROTO_PAYMENT_CFG: AuthPaymentConfig = [
+    1,
+    SAMPLE_RECIPIENT,
+    SAMPLE_MIN_WEI_HEX,
+    SAMPLE_FIVE_YEARS_SECS,
+    'Ethereum Mainnet',
+    '0.001 ETH',
+    '5 years',
 ];
 
 const bytesToResponse = (encoded: Uint8Array, status = 200): Response =>
@@ -119,7 +131,7 @@ const makeSessionProtoResponse = (
     nickname: string,
     accessUntil: number,
     hasActiveAccess: boolean,
-    cfg: AuthPaymentConfig = DEFAULT_PROTO_PAYMENT_CFG
+    cfg: AuthPaymentConfig = SAMPLE_PROTO_PAYMENT_CFG
 ): Response =>
     bytesToResponse(
         encodeAuthSession(
@@ -136,10 +148,10 @@ const makeNonceProtoResponse = (
     nonce: string,
     walletAddress: string,
     expiresAt: number,
-    cfg: AuthPaymentConfig = DEFAULT_PROTO_PAYMENT_CFG,
+    cfg: AuthPaymentConfig = SAMPLE_PROTO_PAYMENT_CFG,
     siweMessage?: string
 ): Response => {
-    const chainId = cfg[0] || DEFAULT_CHAIN_ID;
+    const chainId = cfg[0] || 1;
     const msg =
         siweMessage ??
         `erdmko.dev wants you to sign in with your Ethereum account:\n${walletAddress}\n\nSign in to month.erdmko.de chat.\n\nURI: https://erdmko.dev/chat/general\nVersion: 1\nChain ID: ${chainId}\nNonce: ${nonce}\nIssued At: 2026-10-28T12:00:00.000Z`;
@@ -153,7 +165,7 @@ const runTask = <T>(task: Task<T>): Promise<T> =>
         pipe(task, taskFork(resolve, reject));
     });
 
-test('wallet address, tx hash, and access duration helpers validate and format accurately', () => {
+test('wallet helpers validate addresses/tx hashes and require backend-provided payment config', () => {
     assert.equal(
         normalizeWalletAddress(`  ${SAMPLE_WALLET_MIXED} `),
         SAMPLE_WALLET_LOWER
@@ -169,11 +181,30 @@ test('wallet address, tx hash, and access duration helpers validate and format a
         /Invalid Ethereum transaction/
     );
 
-    assert.equal(formatAccessDuration(DEFAULT_ACCESS_DURATION_SECS), '30 days');
-    assert.equal(formatAccessDuration(86400), '1 day');
-    assert.equal(formatAccessDuration(7200), '2 hours');
-    assert.equal(formatAccessDuration(60), '1 minute');
-    assert.equal(formatAccessDuration(45), '45 seconds');
+    const freshCtx = createTestWindow();
+    assert.equal(getActivePaymentConfig(freshCtx), null);
+    assert.throws(
+        () => requirePaymentConfig(freshCtx),
+        /Payment configuration is not loaded from server yet/
+    );
+
+    const root = freshCtx.document.createElement('div');
+    root.dataset['paymentChainId'] = '11155111';
+    root.dataset['paymentChainName'] = 'Sepolia Testnet';
+    root.dataset['paymentRecipient'] = SAMPLE_RECIPIENT;
+    root.dataset['paymentMinWeiHex'] = SAMPLE_MIN_WEI_HEX;
+    root.dataset['paymentAmountDisplay'] = '0.001 ETH';
+    root.dataset['paymentDurationSecs'] = String(SAMPLE_FIVE_YEARS_SECS);
+    root.dataset['paymentDurationDisplay'] = '5 years';
+    const loaded = readPaymentConfigFromDom(freshCtx, root);
+    assert.ok(loaded);
+    assert.equal(loaded[PAYMENT_CONFIG_CHAIN_ID], 11155111);
+    assert.equal(loaded[PAYMENT_CONFIG_CHAIN_NAME], 'Sepolia Testnet');
+    assert.equal(loaded[PAYMENT_CONFIG_RECIPIENT], SAMPLE_RECIPIENT);
+    assert.equal(loaded[PAYMENT_CONFIG_MIN_WEI_HEX], SAMPLE_MIN_WEI_HEX);
+    assert.equal(loaded[PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY], '0.001 ETH');
+    assert.equal(loaded[PAYMENT_CONFIG_DURATION_SECS], SAMPLE_FIVE_YEARS_SECS);
+    assert.equal(loaded[PAYMENT_CONFIG_DURATION_DISPLAY], '5 years');
 
     assert.equal(detectProviderFlags(createTestWindow()), 0);
     assert.equal(
@@ -228,8 +259,10 @@ test('requestAccountsTask, signSiweMessageTask, and sendPaymentTransactionTask c
         sendPaymentTransactionTask(
             ctx,
             SAMPLE_WALLET_MIXED,
-            RECIPIENT_WALLET_ADDRESS,
-            DEFAULT_PAYMENT_VALUE_HEX
+            SAMPLE_RECIPIENT,
+            SAMPLE_MIN_WEI_HEX,
+            1,
+            'Ethereum Mainnet'
         )
     );
     assert.equal(txHash, SAMPLE_TX_HASH);
@@ -239,8 +272,8 @@ test('requestAccountsTask, signSiweMessageTask, and sendPaymentTransactionTask c
         ['params']: [
             {
                 ['from']: SAMPLE_WALLET_LOWER,
-                ['to']: RECIPIENT_WALLET_ADDRESS.toLowerCase(),
-                ['value']: DEFAULT_PAYMENT_VALUE_HEX,
+                ['to']: SAMPLE_RECIPIENT,
+                ['value']: SAMPLE_MIN_WEI_HEX,
             },
         ],
     });
@@ -295,7 +328,7 @@ test('connectAndSignInTask and payAndClaimTask execute full binary protobuf conn
                             decodedReq[CLAIM_PAYMENT_REQUEST_NICKNAME],
                             largeAccessUntil,
                             true,
-                            DEFAULT_PROTO_PAYMENT_CFG,
+                            SAMPLE_PROTO_PAYMENT_CFG,
                         ],
                     ]);
                 }
@@ -527,7 +560,7 @@ test('UI handlers drive connect -> sign -> payment -> claim -> join end-to-end',
                             decodedReq[CLAIM_PAYMENT_REQUEST_NICKNAME],
                             1_795_592_000,
                             true,
-                            DEFAULT_PROTO_PAYMENT_CFG,
+                            SAMPLE_PROTO_PAYMENT_CFG,
                         ],
                     ]);
                 }
@@ -644,6 +677,7 @@ test('payAndClaimTask persists txHash before claiming, polls Pending, reuses txH
             },
         },
     });
+    applyPaymentConfig(ctx, SAMPLE_PROTO_PAYMENT_CFG);
 
     // 1. First attempt: Pending -> Pending -> NicknameTaken (sendTxCount === 1, txHash remains saved!)
     claimResponses = [
@@ -679,7 +713,7 @@ test('payAndClaimTask persists txHash before claiming, polls Pending, reuses txH
                 'alice_free',
                 1_795_592_000,
                 true,
-                DEFAULT_PROTO_PAYMENT_CFG,
+                SAMPLE_PROTO_PAYMENT_CFG,
             ],
         ],
     ];
@@ -758,6 +792,7 @@ test('payAndClaimTask recovers via fetchSessionTask when /auth/claim-payment HTT
             },
         },
     });
+    applyPaymentConfig(ctx, SAMPLE_PROTO_PAYMENT_CFG);
     savePendingPaymentTx(ctx, SAMPLE_WALLET_LOWER, SAMPLE_TX_HASH);
 
     const status = await runTask(
@@ -810,8 +845,10 @@ test('wrong-chain wallet requests wallet_switchEthereumChain and sends no transf
                 sendPaymentTransactionTask(
                     ctx,
                     SAMPLE_WALLET_LOWER,
-                    RECIPIENT_WALLET_ADDRESS,
-                    DEFAULT_PAYMENT_VALUE_HEX
+                    SAMPLE_RECIPIENT,
+                    SAMPLE_MIN_WEI_HEX,
+                    1,
+                    'Ethereum Mainnet'
                 )
             ),
         /Switch your wallet network to Ethereum Mainnet \(chain ID 1\) to continue\./
@@ -830,8 +867,10 @@ test('wrong-chain wallet requests wallet_switchEthereumChain and sends no transf
         sendPaymentTransactionTask(
             ctx,
             SAMPLE_WALLET_LOWER,
-            RECIPIENT_WALLET_ADDRESS,
-            DEFAULT_PAYMENT_VALUE_HEX
+            SAMPLE_RECIPIENT,
+            SAMPLE_MIN_WEI_HEX,
+            1,
+            'Ethereum Mainnet'
         )
     );
     assert.equal(txHash, SAMPLE_TX_HASH);

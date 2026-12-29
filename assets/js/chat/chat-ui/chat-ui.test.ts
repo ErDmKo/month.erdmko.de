@@ -70,7 +70,7 @@ import {
     ONBOARDING_CHAT_STATE,
     onboardingTemplate,
 } from './onboarding';
-import { savePendingPaymentTx } from '../auth';
+import { applyPaymentConfig, savePendingPaymentTx } from '../auth';
 import {
     attachmentItemTemplate,
     uploadPreviewTemplate,
@@ -523,6 +523,15 @@ test('initChatUi on /chat/private/{slug} redirects revoked session to /chat with
 
 test('onboarding screen on /chat transitions across disconnected, connected unpaid, and connected paid states', () => {
     const ctx = createTestWindow({ url: 'https://erdmko.dev/chat' });
+    applyPaymentConfig(ctx, [
+        1,
+        '0xeff121f128e0e64c0e64ae8eb6eb042a0e5aa81c',
+        '0x38d7ea4c68000',
+        5 * 365 * 24 * 60 * 60,
+        'Ethereum Mainnet',
+        '0.001 ETH',
+        '5 years',
+    ]);
     const events = observer<ChatUiEvent>();
     const root = ctx.document.createElement('div');
     const state = createChatUiState('alice', '', false, 0);
@@ -555,7 +564,7 @@ test('onboarding screen on /chat transitions across disconnected, connected unpa
     );
     assert.ok(root.textContent!.includes('free SIWE sign-in'));
     assert.ok(
-        root.textContent!.includes('0.001 ETH on Ethereum Mainnet for 30 days')
+        root.textContent!.includes('0.001 ETH on Ethereum Mainnet for 5 years')
     );
 
     // 2. Connected but Unpaid: Wallet address + Pay & Unlock Chat shown, Open room hidden, price + network + duration shown
@@ -570,7 +579,7 @@ test('onboarding screen on /chat transitions across disconnected, connected unpa
     assert.equal(openBtn.disabled, true);
     assert.ok(
         root.textContent!.includes(
-            'Paid access required to join #general (0.001 ETH on Ethereum Mainnet for 30 days)'
+            'Paid access required to join #general (0.001 ETH on Ethereum Mainnet for 5 years)'
         )
     );
     assert.ok(
@@ -625,6 +634,9 @@ test('initChatOnboarding reacts to chainChanged, accountsChanged, and unauthenti
         '0xeff121f128e0e64c0e64ae8eb6eb042a0e5aa81c',
         '0x71afd498d0000', // 0.002 ETH
         604800, // 7 days
+        'Ethereum Mainnet',
+        '0.002 ETH',
+        '7 days',
     ]);
     const ctx = createTestWindow({
         url: 'https://erdmko.dev/chat',
@@ -653,8 +665,22 @@ test('initChatOnboarding reacts to chainChanged, accountsChanged, and unauthenti
 
     const root = ctx.document.createElement('div');
     root.dataset['targetRoom'] = 'general';
+    root.dataset['paymentChainId'] = '1';
+    root.dataset['paymentChainName'] = 'Ethereum Mainnet';
+    root.dataset['paymentRecipient'] =
+        '0xeff121f128e0e64c0e64ae8eb6eb042a0e5aa81c';
+    root.dataset['paymentMinWeiHex'] = '0x38d7ea4c68000';
+    root.dataset['paymentAmountDisplay'] = '0.001 ETH';
+    root.dataset['paymentDurationSecs'] = '157680000';
+    root.dataset['paymentDurationDisplay'] = '5 years';
     const onboardingState = initChatOnboarding(ctx, root);
     const state = onboardingState[ONBOARDING_CHAT_STATE];
+
+    // Before /auth/session resolves, DOM-bootstrapped backend config is already rendered
+    assert.ok(
+        root.textContent!.includes('0.001 ETH on Ethereum Mainnet for 5 years'),
+        'SSR data-payment-* attributes bootstrap displayed terms synchronously before /auth/session resolves'
+    );
 
     await new Promise((r) => setTimeout(r, 15));
     assert.ok(
@@ -833,7 +859,10 @@ test('initChatOnboarding navigates to /chat/private/<slug>?autovoice=1 on Server
             1,
             '0x0000000000000000000000000000000000000001',
             '0x38d7ea4c68000',
-            2_592_000,
+            157_680_000,
+            'Ethereum Mainnet',
+            '0.001 ETH',
+            '5 years',
         ]
     );
     (ctx as unknown as Record<string, unknown>)['fetch'] = async () => ({

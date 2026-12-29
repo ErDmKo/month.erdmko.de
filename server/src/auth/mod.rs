@@ -11,4 +11,4 @@ pub const TX_HASH_LEN: usize = 66;
 pub const MAX_ASCII_NICKNAME_LEN: usize = 32;
 pub const NONCE_TTL_SECS: i64 = 300;
 pub const SESSION_TTL_SECS: i64 = 7 * 24 * 60 * 60;
-pub const DEFAULT_ACCESS_DURATION_SECS: i64 = 30 * 24 * 60 * 60;
+pub const DEFAULT_ACCESS_DURATION_SECS: i64 = 5 * 365 * 24 * 60 * 60;

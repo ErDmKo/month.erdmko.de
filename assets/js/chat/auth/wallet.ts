@@ -31,18 +31,6 @@ import {
     extractErrorInfo,
 } from '@month/telemetry';
 import { emitChatTelemetry } from '../telemetry';
-import {
-    DEFAULT_ACCESS_DURATION_SECS,
-    DEFAULT_CHAIN_ID,
-    DEFAULT_PAYMENT_VALUE_HEX,
-    RECIPIENT_WALLET_ADDRESS,
-} from './constants';
-export {
-    DEFAULT_ACCESS_DURATION_SECS,
-    DEFAULT_CHAIN_ID,
-    DEFAULT_PAYMENT_VALUE_HEX,
-    RECIPIENT_WALLET_ADDRESS,
-};
 
 const FIRST_ACCOUNT_INDEX = 0 as const;
 const WIN_ETHEREUM = 0 as const;
@@ -88,49 +76,6 @@ export const parseChainId = (raw: unknown): number => {
 
 export const formatChainIdHex = (chainId: number): string =>
     `0x${chainId.toString(16)}`;
-
-export const formatChainName = (chainId: number): string =>
-    chainId === 1
-        ? 'Ethereum Mainnet'
-        : chainId === 11155111
-          ? 'Sepolia'
-          : `Chain ${chainId}`;
-
-export const formatWeiAsEth = (valueHex: string): string => {
-    const trimmed = valueHex.trim();
-    try {
-        const wei = BigInt(
-            trimmed.startsWith('0x') || trimmed.startsWith('0X')
-                ? trimmed
-                : `0x${trimmed}`
-        );
-        const whole = wei / 1000000000000000000n;
-        const frac = (wei % 1000000000000000000n)
-            .toString()
-            .padStart(18, '0')
-            .replace(/0+$/, '');
-        return frac ? `${whole}.${frac} ETH` : `${whole} ETH`;
-    } catch {
-        return '0.001 ETH';
-    }
-};
-
-export const formatAccessDuration = (durationSecs: number): string => {
-    const secs = durationSecs > 0 ? Math.floor(durationSecs) : 0;
-    if (secs > 0 && secs % 86400 === 0) {
-        const days = secs / 86400;
-        return days === 1 ? '1 day' : `${days} days`;
-    }
-    if (secs > 0 && secs % 3600 === 0) {
-        const hours = secs / 3600;
-        return hours === 1 ? '1 hour' : `${hours} hours`;
-    }
-    if (secs > 0 && secs % 60 === 0) {
-        const mins = secs / 60;
-        return mins === 1 ? '1 minute' : `${mins} minutes`;
-    }
-    return secs === 1 ? '1 second' : `${secs} seconds`;
-};
 
 export const normalizeWalletAddress = (raw: string): string => {
     const trimmed = raw.trim();
@@ -194,9 +139,9 @@ const ethereumRequestTask = (
         taskCatch(bindArgs([ctx, op], rethrowWalletError))
     );
 
-const chainSwitchError = (targetChainId: number): Error =>
+const chainSwitchError = (targetChainId: number, chainName?: string): Error =>
     new Error(
-        `Switch your wallet network to ${formatChainName(targetChainId)} (chain ID ${targetChainId}) to continue.`
+        `Switch your wallet network to ${chainName || `Chain ${targetChainId}`} (chain ID ${targetChainId}) to continue.`
     );
 
 const readChainIdTask = (ctx: Window): Task<number> =>
@@ -207,21 +152,26 @@ const readChainIdTask = (ctx: Window): Task<number> =>
 
 const assertTargetChain = (
     targetChainId: number,
+    chainName: string | undefined,
     verifiedChainId: number
 ): number => {
     if (verifiedChainId !== 0 && verifiedChainId !== targetChainId) {
-        throw chainSwitchError(targetChainId);
+        throw chainSwitchError(targetChainId, chainName);
     }
     return targetChainId;
 };
 
-const rejectChainSwitch = (targetChainId: number): never => {
-    throw chainSwitchError(targetChainId);
+const rejectChainSwitch = (
+    targetChainId: number,
+    chainName: string | undefined
+): never => {
+    throw chainSwitchError(targetChainId, chainName);
 };
 
 const switchToTargetChainTask = (
     ctx: Window,
     targetChainId: number,
+    chainName: string | undefined,
     currentChainId: number
 ): Task<number> =>
     currentChainId === targetChainId
@@ -234,17 +184,20 @@ const switchToTargetChainTask = (
                   [{ ['chainId']: formatChainIdHex(targetChainId) }]
               ),
               taskChain(bindArg(ctx, readChainIdTask)),
-              taskMap(bindArg(targetChainId, assertTargetChain)),
-              taskCatch(bindArg(targetChainId, rejectChainSwitch))
+              taskMap(bindArgs([targetChainId, chainName], assertTargetChain)),
+              taskCatch(bindArgs([targetChainId, chainName], rejectChainSwitch))
           );
 
 export const ensureWalletChainTask = (
     ctx: Window,
-    targetChainId: number = DEFAULT_CHAIN_ID
+    targetChainId: number,
+    chainName?: string
 ): Task<number> =>
     pipe(
         readChainIdTask(ctx),
-        taskChain(bindArgs([ctx, targetChainId], switchToTargetChainTask))
+        taskChain(
+            bindArgs([ctx, targetChainId, chainName], switchToTargetChainTask)
+        )
     );
 
 const extractFirstAccount = (result: unknown): string => {
@@ -319,12 +272,13 @@ const requestSendTransactionTask = (
 export const sendPaymentTransactionTask = (
     ctx: Window,
     fromWallet: string,
-    toWallet: string = RECIPIENT_WALLET_ADDRESS,
-    valueHex: string = DEFAULT_PAYMENT_VALUE_HEX,
-    targetChainId: number = DEFAULT_CHAIN_ID
+    toWallet: string,
+    valueHex: string,
+    targetChainId: number,
+    chainName?: string
 ): Task<string> =>
     pipe(
-        ensureWalletChainTask(ctx, targetChainId),
+        ensureWalletChainTask(ctx, targetChainId, chainName),
         taskChain(
             bindArgs(
                 [ctx, fromWallet, toWallet, valueHex],

@@ -85,9 +85,8 @@ export const initChatTelemetry = once(initTelemetry);
 
 export const emitChatTelemetry = (ctx: Window, input: TelemetryInput): void => {
     const providerFlags = detectProviderFlags(ctx);
-    const chainId = providerFlags
-        ? getActivePaymentConfig(ctx)[PAYMENT_CONFIG_CHAIN_ID]
-        : 0;
+    const activeCfg = providerFlags ? getActivePaymentConfig(ctx) : null;
+    const chainId = activeCfg ? activeCfg[PAYMENT_CONFIG_CHAIN_ID] : 0;
     recordTelemetry(
         ctx,
         [

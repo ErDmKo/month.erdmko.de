@@ -8,8 +8,11 @@ import {
 } from '@month/utils';
 import type { ReadonlyTupleOf, Task } from '@month/utils';
 import {
+    AUTH_PAYMENT_CONFIG_ACCESS_DURATION_DISPLAY,
     AUTH_PAYMENT_CONFIG_ACCESS_DURATION_SECS,
     AUTH_PAYMENT_CONFIG_CHAIN_ID,
+    AUTH_PAYMENT_CONFIG_CHAIN_NAME,
+    AUTH_PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY,
     AUTH_PAYMENT_CONFIG_MIN_PAYMENT_WEI,
     AUTH_PAYMENT_CONFIG_RECIPIENT_ADDRESS,
     AUTH_SESSION_ACCESS_UNTIL,
@@ -41,12 +44,6 @@ import type {
     ClaimPaymentResponsePayload,
 } from '@month/gen/chat';
 import {
-    DEFAULT_ACCESS_DURATION_SECS,
-    DEFAULT_CHAIN_ID,
-    DEFAULT_PAYMENT_VALUE_HEX,
-    RECIPIENT_WALLET_ADDRESS,
-} from './constants';
-import {
     TELEMETRY_KIND_AUTH_HTTP,
     TELEMETRY_OP_AUTH_CLAIM_PAYMENT,
     TELEMETRY_OP_AUTH_NICKNAME,
@@ -60,25 +57,32 @@ export const PAYMENT_CONFIG_CHAIN_ID = 0 as const;
 export const PAYMENT_CONFIG_RECIPIENT = 1 as const;
 export const PAYMENT_CONFIG_MIN_WEI_HEX = 2 as const;
 export const PAYMENT_CONFIG_DURATION_SECS = 3 as const;
+export const PAYMENT_CONFIG_CHAIN_NAME = 4 as const;
+export const PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY = 5 as const;
+export const PAYMENT_CONFIG_DURATION_DISPLAY = 6 as const;
 
 export type PaymentConfig = ReadonlyTupleOf<{
     [PAYMENT_CONFIG_CHAIN_ID]: number;
     [PAYMENT_CONFIG_RECIPIENT]: string;
     [PAYMENT_CONFIG_MIN_WEI_HEX]: string;
     [PAYMENT_CONFIG_DURATION_SECS]: number;
+    [PAYMENT_CONFIG_CHAIN_NAME]: string;
+    [PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY]: string;
+    [PAYMENT_CONFIG_DURATION_DISPLAY]: string;
 }>;
-
-const DEFAULT_PAYMENT_CONFIG: PaymentConfig = [
-    DEFAULT_CHAIN_ID,
-    RECIPIENT_WALLET_ADDRESS.toLowerCase(),
-    DEFAULT_PAYMENT_VALUE_HEX,
-    DEFAULT_ACCESS_DURATION_SECS,
-];
 
 const configByWindow = new WeakMap<object, PaymentConfig>();
 
-export const getActivePaymentConfig = (ctx?: Window): PaymentConfig =>
-    (ctx ? configByWindow.get(ctx) : undefined) ?? DEFAULT_PAYMENT_CONFIG;
+export const getActivePaymentConfig = (ctx?: Window): PaymentConfig | null =>
+    (ctx ? configByWindow.get(ctx) : undefined) ?? null;
+
+export const requirePaymentConfig = (ctx: Window): PaymentConfig => {
+    const cfg = getActivePaymentConfig(ctx);
+    if (!cfg) {
+        throw new Error('Payment configuration is not loaded from server yet.');
+    }
+    return cfg;
+};
 
 export const NONCE_CHALLENGE_NONCE = 0 as const;
 export const NONCE_CHALLENGE_WALLET = 1 as const;
@@ -106,24 +110,99 @@ export type SessionStatus = ReadonlyTupleOf<{
 
 const PROTO_CONTENT_TYPE = 'application/x-protobuf';
 
+const isCompletePaymentConfig = (
+    chainId: number,
+    recipient: string,
+    minWeiHex: string,
+    durationSecs: number
+): boolean =>
+    chainId > 0 &&
+    recipient.length > 0 &&
+    minWeiHex.length > 0 &&
+    durationSecs > 0;
+
+export const readPaymentConfigFromDom = (
+    ctx: Window,
+    root: HTMLElement
+): PaymentConfig | null => {
+    const ds = root.dataset;
+    const chainId = Number.parseInt((ds['paymentChainId'] || '').trim(), 10);
+    const recipient = (ds['paymentRecipient'] || '').trim().toLowerCase();
+    const minWeiHex = (ds['paymentMinWeiHex'] || '').trim().toLowerCase();
+    const durationSecs = Number.parseInt(
+        (ds['paymentDurationSecs'] || '').trim(),
+        10
+    );
+    const chainName = (ds['paymentChainName'] || '').trim();
+    const amountDisplay = (ds['paymentAmountDisplay'] || '').trim();
+    const durationDisplay = (ds['paymentDurationDisplay'] || '').trim();
+    if (
+        !Number.isFinite(chainId) ||
+        !Number.isFinite(durationSecs) ||
+        !isCompletePaymentConfig(chainId, recipient, minWeiHex, durationSecs)
+    ) {
+        return null;
+    }
+    const next: PaymentConfig = [
+        chainId,
+        recipient,
+        minWeiHex,
+        durationSecs,
+        chainName,
+        amountDisplay,
+        durationDisplay,
+    ];
+    configByWindow.set(ctx, next);
+    return next;
+};
+
 export const applyPaymentConfig = (
     ctx: Window,
     cfg: AuthPaymentConfig | null | undefined
-): PaymentConfig => {
+): PaymentConfig | null => {
     const prev = getActivePaymentConfig(ctx);
     if (!cfg) return prev;
-    const next: PaymentConfig = [
-        cfg[AUTH_PAYMENT_CONFIG_CHAIN_ID] || prev[PAYMENT_CONFIG_CHAIN_ID],
-        (
-            cfg[AUTH_PAYMENT_CONFIG_RECIPIENT_ADDRESS] ||
-            prev[PAYMENT_CONFIG_RECIPIENT]
-        ).toLowerCase(),
-        (
-            cfg[AUTH_PAYMENT_CONFIG_MIN_PAYMENT_WEI] ||
-            prev[PAYMENT_CONFIG_MIN_WEI_HEX]
-        ).toLowerCase(),
+    const chainId =
+        cfg[AUTH_PAYMENT_CONFIG_CHAIN_ID] ||
+        (prev ? prev[PAYMENT_CONFIG_CHAIN_ID] : 0);
+    const recipient = (
+        cfg[AUTH_PAYMENT_CONFIG_RECIPIENT_ADDRESS] ||
+        (prev ? prev[PAYMENT_CONFIG_RECIPIENT] : '')
+    )
+        .trim()
+        .toLowerCase();
+    const minWeiHex = (
+        cfg[AUTH_PAYMENT_CONFIG_MIN_PAYMENT_WEI] ||
+        (prev ? prev[PAYMENT_CONFIG_MIN_WEI_HEX] : '')
+    )
+        .trim()
+        .toLowerCase();
+    const durationSecs =
         cfg[AUTH_PAYMENT_CONFIG_ACCESS_DURATION_SECS] ||
-            prev[PAYMENT_CONFIG_DURATION_SECS],
+        (prev ? prev[PAYMENT_CONFIG_DURATION_SECS] : 0);
+    if (!isCompletePaymentConfig(chainId, recipient, minWeiHex, durationSecs)) {
+        return prev;
+    }
+    const chainName = (
+        cfg[AUTH_PAYMENT_CONFIG_CHAIN_NAME] ||
+        (prev ? prev[PAYMENT_CONFIG_CHAIN_NAME] : '')
+    ).trim();
+    const minPaymentDisplay = (
+        cfg[AUTH_PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY] ||
+        (prev ? prev[PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY] : '')
+    ).trim();
+    const durationDisplay = (
+        cfg[AUTH_PAYMENT_CONFIG_ACCESS_DURATION_DISPLAY] ||
+        (prev ? prev[PAYMENT_CONFIG_DURATION_DISPLAY] : '')
+    ).trim();
+    const next: PaymentConfig = [
+        chainId,
+        recipient,
+        minWeiHex,
+        durationSecs,
+        chainName,
+        minPaymentDisplay,
+        durationDisplay,
     ];
     configByWindow.set(ctx, next);
     return next;

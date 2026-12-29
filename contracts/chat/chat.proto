@@ -310,10 +310,13 @@ message ServerCallEnded {
 // ── Auth & payment (HTTP binary protobuf) ────────────────────────────────────
 
 message AuthPaymentConfig {
-  uint64 chain_id             = 1;
-  string recipient_address    = 2;
-  string min_payment_wei      = 3;
-  int64  access_duration_secs = 4;
+  uint64 chain_id                = 1;
+  string recipient_address       = 2;
+  string min_payment_wei         = 3;
+  int64  access_duration_secs    = 4;
+  string chain_name              = 5;
+  string min_payment_display     = 6;
+  string access_duration_display = 7;
 }
 
 message NonceRequest {

@@ -1,11 +1,11 @@
 {% extends "inner.html" %}
 {% block title %}WebRTC Voice &amp; Chat Rooms — Sign In &amp; Pay with ETH (No Phone or Cards){% endblock title %}
-{% block desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display | default(value="30 days") }} across all rooms for {{ payment_amount_display | default(value="0.001 ETH") }} on {{ payment_chain_name | default(value="Ethereum Mainnet") }}.{% endblock desc %}
+{% block desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display }} across all rooms for {{ payment_amount_display }} on {{ payment_chain_name }}.{% endblock desc %}
 {% block robots %}{% if target_room %}noindex, follow{% else %}index, follow, max-image-preview:large{% endif %}{% endblock robots %}
 {% block og_title %}WebRTC Voice &amp; Chat Rooms — Sign In &amp; Pay with ETH (No Phone or Cards){% endblock og_title %}
 {% block twitter_title %}WebRTC Voice &amp; Chat Rooms — Sign In &amp; Pay with ETH (No Phone or Cards){% endblock twitter_title %}
-{% block og_desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display | default(value="30 days") }} across all rooms for {{ payment_amount_display | default(value="0.001 ETH") }} on {{ payment_chain_name | default(value="Ethereum Mainnet") }}.{% endblock og_desc %}
-{% block twitter_desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display | default(value="30 days") }} across all rooms for {{ payment_amount_display | default(value="0.001 ETH") }} on {{ payment_chain_name | default(value="Ethereum Mainnet") }}.{% endblock twitter_desc %}
+{% block og_desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display }} across all rooms for {{ payment_amount_display }} on {{ payment_chain_name }}.{% endblock og_desc %}
+{% block twitter_desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display }} across all rooms for {{ payment_amount_display }} on {{ payment_chain_name }}.{% endblock twitter_desc %}
 {% block analytics_preconnect %}{% endblock analytics_preconnect %}
 {% block analytics %}{% endblock analytics %}
 {% block head %}
@@ -23,13 +23,13 @@
       "description": "Browser voice and text chat rooms with WebRTC Opus calls, binary Protobuf WebSocket messaging, and chunked file sharing. No phone number, email, bank card, or app download required — Sign-In with Ethereum (SIWE) authentication and paid on-chain ETH access.",
       "offers": {
         "@type": "Offer",
-        "price": "{{ payment_amount_eth | default(value="0.001") }}",
+        "price": "{{ payment_amount_eth }}",
         "priceCurrency": "ETH",
-        "description": "{{ payment_amount_display | default(value="0.001 ETH") }} on {{ payment_chain_name | default(value="Ethereum Mainnet") }} unlocks {{ payment_access_duration_display | default(value="30 days") }} of chat and voice room access."
+        "description": "{{ payment_amount_display }} on {{ payment_chain_name }} unlocks {{ payment_access_duration_display }} of chat and voice room access."
       },
       "featureList": [
         "No phone number, SIM card, email, or KYC — Sign-In with Ethereum (EIP-4361 SIWE) via a free off-chain wallet signature",
-        "Direct on-chain ETH payment with no bank cards or recurring subscriptions ({{ payment_amount_display | default(value="0.001 ETH") }} on {{ payment_chain_name | default(value="Ethereum Mainnet") }} for {{ payment_access_duration_display | default(value="30 days") }})",
+        "Direct on-chain ETH payment with no bank cards or recurring subscriptions ({{ payment_amount_display }} on {{ payment_chain_name }} for {{ payment_access_duration_display }})",
         "100% browser-based low-latency WebRTC Opus voice calls powered by GStreamer with nothing to install",
         "Binary Protobuf WebSocket transport with chunked file attachments over HTTPS/WSS"
       ]
@@ -86,18 +86,29 @@
         </ul>
         <h1 class="{{ css.chat__title }}">Voice &amp; Text Chat Rooms — Powered by Your Ethereum Wallet</h1>
         <p class="{{ css.chat__lead }}">
-            Talk over low-latency WebRTC Opus voice, message in real time, and share files directly in your browser. Skip phone numbers, SMS codes, app stores, and bank card blocks — sign in with a free off-chain wallet signature and unlock <strong>{{ payment_access_duration_display | default(value="30 days") }}</strong> across every room for <strong>{{ payment_amount_display | default(value="0.001 ETH") }}</strong> on <strong>{{ payment_chain_name | default(value="Ethereum Mainnet") }}</strong>.
+            Talk over low-latency WebRTC Opus voice, message in real time, and share files directly in your browser. Skip phone numbers, SMS codes, app stores, and bank card blocks — sign in with a free off-chain wallet signature and unlock <strong>{{ payment_access_duration_display }}</strong> across every room for <strong>{{ payment_amount_display }}</strong> on <strong>{{ payment_chain_name }}</strong>.
         </p>
 
         <div class="{{ css["chat__cta-card"] }}">
             <div class="{{ css["chat__cta-head"] }}">
                 <h2 class="{{ css["chat__cta-title"] }}">{% if target_room %}Unlock &amp; Join #{{ target_room }}{% else %}Connect Wallet &amp; Open a Room{% endif %}</h2>
-                <span class="{{ css["chat__cta-price"] }}">Free SIWE sign-in · {{ payment_amount_display | default(value="0.001 ETH") }} for {{ payment_access_duration_display | default(value="30 days") }}</span>
+                <span class="{{ css["chat__cta-price"] }}">Free SIWE sign-in · {{ payment_amount_display }} for {{ payment_access_duration_display }}</span>
             </div>
-            <div class="{{ css.chat }} js-chat-onboarding" data-target-room="{{ target_room | default(value="") }}" {% include "_call_i18n_attrs.html" %}>
+            <div
+                class="{{ css.chat }} js-chat-onboarding"
+                data-target-room="{{ target_room | default(value="") }}"
+                data-payment-chain-id="{{ payment_chain_id }}"
+                data-payment-chain-name="{{ payment_chain_name }}"
+                data-payment-recipient="{{ payment_recipient }}"
+                data-payment-min-wei-hex="{{ payment_min_wei_hex }}"
+                data-payment-amount-display="{{ payment_amount_display }}"
+                data-payment-duration-secs="{{ payment_access_duration_secs }}"
+                data-payment-duration-display="{{ payment_access_duration_display }}"
+                {% include "_call_i18n_attrs.html" %}
+            >
                 {% if target_room %}
                 <div class="{{ css.chat__meta }} {{ css["chat__upload-preview-item"] }}" role="status">
-                    <strong>Paid wallet access required to join #{{ target_room }} ({{ payment_amount_display | default(value="0.001 ETH") }} on {{ payment_chain_name | default(value="Ethereum Mainnet") }} for {{ payment_access_duration_display | default(value="30 days") }}) — connect your Ethereum wallet below to sign in free (SIWE) and continue.</strong>
+                    <strong>Paid wallet access required to join #{{ target_room }} ({{ payment_amount_display }} on {{ payment_chain_name }} for {{ payment_access_duration_display }}) — connect your Ethereum wallet below to sign in free (SIWE) and continue.</strong>
                 </div>
                 {% endif %}
                 <form action="/chat" method="get" class="{{ css.chat__form }}">
@@ -130,7 +141,7 @@
             </div>
             <div class="{{ css.chat__message }}">
                 <h3>Borderless ETH Access — No Bank Cards</h3>
-                <p class="{{ css["chat__card-body"] }}">One direct on-chain transfer unlocks {{ payment_access_duration_display | default(value="30 days") }} across all rooms — no Visa/Mastercard gateways, region-locked billing, or recurring subscriptions.</p>
+                <p class="{{ css["chat__card-body"] }}">One direct on-chain transfer unlocks {{ payment_access_duration_display }} across all rooms — no Visa/Mastercard gateways, region-locked billing, or recurring subscriptions.</p>
             </div>
             <div class="{{ css.chat__message }}">
                 <h3>100% in Your Browser — No App Store</h3>
@@ -150,7 +161,7 @@
             </div>
             <div class="{{ css.chat__message }}">
                 <h3>2. Paid Access Unlock</h3>
-                <p class="{{ css["chat__card-body"] }}">Send <strong>{{ payment_amount_display | default(value="0.001 ETH") }}</strong> on <strong>{{ payment_chain_name | default(value="Ethereum Mainnet") }}</strong> (Chain ID <code>{{ payment_chain_id | default(value=1) }}</code>) to <code>{{ payment_recipient | default(value="0xeff121f128e0e64c0e64ae8eb6eb042a0e5aa81c") }}</code> to unlock <strong>{{ payment_access_duration_display | default(value="30 days") }}</strong> across every chat and voice room and claim your persistent nickname.</p>
+                <p class="{{ css["chat__card-body"] }}">Send <strong>{{ payment_amount_display }}</strong> on <strong>{{ payment_chain_name }}</strong> (Chain ID <code>{{ payment_chain_id }}</code>) to <code>{{ payment_recipient }}</code> to unlock <strong>{{ payment_access_duration_display }}</strong> across every chat and voice room and claim your persistent nickname.</p>
             </div>
         </div>
 
