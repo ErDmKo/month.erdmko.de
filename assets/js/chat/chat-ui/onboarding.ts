@@ -138,8 +138,11 @@ export type OnboardingState = TupleOf<{
 
 export const AUTO_VOICE_QUERY_PARAM = 'autovoice';
 
+export const buildPublicRoomUrl = (roomSlug: string): string =>
+    `/public/${encodeURIComponent(roomSlug)}`;
+
 export const buildPrivateRoomCallUrl = (roomSlug: string): string =>
-    `/chat/private/${encodeURIComponent(roomSlug)}?${AUTO_VOICE_QUERY_PARAM}=1`;
+    `/private/${encodeURIComponent(roomSlug)}?${AUTO_VOICE_QUERY_PARAM}=1`;
 
 export const navigateToUrl = (ctx: Window, url: string): void => {
     ctx.location.assign(url);
@@ -237,7 +240,7 @@ export const handleOnboardingSubmit = (
                     status,
                     chatState
                 );
-                navigateToUrl(ctx, `/chat/${encodeURIComponent(roomSlug)}`);
+                navigateToUrl(ctx, buildPublicRoomUrl(roomSlug));
             },
             (err: unknown) => {
                 chatState[CHAT_UI_STATE_AUTH_IN_FLIGHT][SIGNAL_SET](false);
@@ -755,7 +758,7 @@ export const initChatOnboarding = (
                 state[CHAT_UI_STATE_HAS_ACTIVE_ACCESS][SIGNAL_GET]() &&
                 isValidNickname(state[CHAT_UI_STATE_NICKNAME][SIGNAL_GET]())
             ) {
-                navigateToUrl(ctx, `/chat/${encodeURIComponent(targetRoom)}`);
+                navigateToUrl(ctx, buildPublicRoomUrl(targetRoom));
             }
         }, on)
     );
@@ -767,7 +770,7 @@ export const initChatOnboarding = (
                 targetRoom &&
                 isValidNickname(state[CHAT_UI_STATE_NICKNAME][SIGNAL_GET]())
             ) {
-                navigateToUrl(ctx, `/chat/${encodeURIComponent(targetRoom)}`);
+                navigateToUrl(ctx, buildPublicRoomUrl(targetRoom));
                 return;
             }
             syncRoomlessSocket(hasAccess);
@@ -790,10 +793,7 @@ export const initChatOnboarding = (
                     status[SESSION_STATUS_HAS_ACTIVE_ACCESS] &&
                     status[SESSION_STATUS_NICKNAME]
                 ) {
-                    navigateToUrl(
-                        ctx,
-                        `/chat/${encodeURIComponent(targetRoom)}`
-                    );
+                    navigateToUrl(ctx, buildPublicRoomUrl(targetRoom));
                     return;
                 }
                 if (

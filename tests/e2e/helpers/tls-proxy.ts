@@ -10,6 +10,7 @@ import type { Duplex } from 'stream';
 export interface TlsProxyHandle {
     readonly port: number;
     readonly url: string;
+    readonly chatUrl: string;
     stop: () => Promise<void>;
 }
 
@@ -33,7 +34,7 @@ function generateEphemeralSelfSignedCert(): { key: string; cert: string } {
                 '-subj',
                 '/CN=localhost',
                 '-addext',
-                'subjectAltName=DNS:localhost,IP:127.0.0.1',
+                'subjectAltName=DNS:localhost,DNS:chat.localhost,IP:127.0.0.1',
                 '-keyout',
                 keyPath,
                 '-out',
@@ -125,6 +126,7 @@ export function startTlsReverseProxy(
             resolve({
                 port: addr.port,
                 url: `https://localhost:${addr.port}`,
+                chatUrl: `https://chat.localhost:${addr.port}`,
                 stop: () =>
                     new Promise<void>((res) => {
                         for (const sock of sockets) {

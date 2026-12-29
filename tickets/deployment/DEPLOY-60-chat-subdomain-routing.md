@@ -17,7 +17,7 @@ weight: 60
 
 ## Goal
 
-Move Chat from a path under the personal homepage (`https://erdmko.dev/chat`, `/chat/{room}`, `/chat/private/{slug}`) to a dedicated sub-product subdomain (`https://chat.erdmko.dev/`, `/{room}`, `/private/{slug}`) using a clean, reusable **host-based sub-product routing** pattern inside the existing Actix-Web binary behind Nginx.
+Move Chat from a path under the personal homepage (`https://erdmko.dev/chat`, `/chat/{room}`, `/chat/private/{slug}`) to a dedicated sub-product subdomain (`https://chat.erdmko.dev/`, `/public/{room}`, `/private/{slug}`) using a clean, reusable **host-based sub-product routing** pattern inside the existing Actix-Web binary behind Nginx.
 
 Future sub-products (`<product>.erdmko.dev`) should be able to reuse the exact same host-routing, TLS/Nginx, and host-aware SEO primitives without spinning up extra containers, SQLite files, or UDP port ranges — while remaining cleanly decoupled if ever extracted into a separate service later.
 
@@ -45,16 +45,16 @@ Keep a single `my_app` Docker container (one SQLite pool, one `UserConnectionReg
 ### 2. Actix-Web Host-Based Sub-Product Router & URL Schema (`server/src/main.rs`, `server/src/pages/`)
 
 - Introduce a reusable host-matching helper / `actix_web::guard::Host`-style guard (`is_chat_host(req)`) matching `CHAT_DOMAIN` (plus `CHAT_DOMAIN:443`) and local dev `chat.localhost` / `chat.localhost:<port>`.
-- Mount the Chat sub-product scope on the chat host:
+- Mount the Chat sub-product scope on the chat host (`server/src/pages/domains.rs` + `web::scope("").guard(pages::chat_host_guard())`):
   - `GET /` → Chat landing / onboarding / direct-call panel
+  - `GET /public/{room_id}` → Public room (zero root-namespace collision with system paths)
   - `GET /private/{room_id}` → Private 1-on-1 direct room
-  - `GET /{room_id}` → Public room *(evaluate and lock down the exact collision policy during implementation: either register fixed system routes `/static`, `/ws/chat`, `/auth/*`, `/api/telemetry`, `/robots.txt`, `/sitemap.xml`, `/favicon.ico`, `/site.webmanifest`, `/browserconfig.xml`, `/version` first and reject reserved slugs in `sanitize_room_slug`, **or** mount public rooms under `/r/{room_id}` for zero root-namespace collision)*
-  - `GET /ws/chat`, `/auth/*`, `/api/telemetry`, `/static/*`, `/version`, `/robots.txt`, `/sitemap.xml`, root icon/manifest routes.
+  - `GET /ws/chat`, `/auth/*`, `/telemetry`, `/static/*`, `/version`, `/robots.txt`, `/sitemap.xml`, root icon/manifest routes.
 - On the apex host (`erdmko.dev`):
   - Redirect legacy paths with `301 Moved Permanently`:
     - `/chat` → `https://chat.erdmko.dev/` (preserving `?room=...` and other query params)
     - `/chat/private/{room_id}` → `https://chat.erdmko.dev/private/{room_id}` (preserving `?autovoice=1`)
-    - `/chat/{room_id}` → `https://chat.erdmko.dev/{room_id}`
+    - `/chat/{room_id}` → `https://chat.erdmko.dev/public/{room_id}` (preserving query params)
   - Update the `"Open chat"` link on the main page (`server/src/pages/main_page.rs`) to point to the configured chat origin (`https://chat.erdmko.dev/`).
 
 ### 3. SIWE Authentication, Session Cookies & Origin Allowlist
@@ -113,10 +113,10 @@ Keep a single `my_app` Docker container (one SQLite pool, one `UserConnectionReg
 
 ## Tests and Acceptance
 
-- [ ] `https://chat.erdmko.dev/` serves the Chat landing, onboarding, direct-call panel, and WebRTC rooms with valid TLS, canonical `https://chat.erdmko.dev/`, and `wss://chat.erdmko.dev/ws/chat`.
-- [ ] SIWE authentication signs against domain `chat.erdmko.dev`, sets a host-only `month_session` cookie scoped solely to `chat.erdmko.dev`, and preserves existing wallet paid access from SQLite.
-- [ ] Legacy URLs on `https://erdmko.dev/chat`, `/chat?room=...`, `/chat/{room}`, and `/chat/private/{slug}` return `301 Moved Permanently` to the corresponding `https://chat.erdmko.dev/...` URL.
-- [ ] Homepage tools/games (`/tetris`, `/tennis`, `/month`, `/base64`) return `404` on `chat.erdmko.dev` and continue working on `erdmko.dev`.
-- [ ] `robots.txt` and `sitemap.xml` are host-specific: apex sitemap omits `/chat`; `chat.erdmko.dev/sitemap.xml` lists only `https://chat.erdmko.dev/`.
-- [ ] The host-routing helper and Nginx/env config establish a clean pattern reusable for future `<product>.erdmko.dev` sub-products.
-- [ ] `bazel test //...` and full Puppeteer E2E (`cd tests/e2e && npm test -- --runInBand`) pass, and live smoke checks pass on both `https://erdmko.dev` and `https://chat.erdmko.dev`.
+- [ ] `https://chat.erdmko.dev/` serves the Chat landing, onboarding, direct-call panel, and WebRTC rooms with valid TLS, canonical `https://chat.erdmko.dev/`, and `wss://chat.erdmko.dev/ws/chat` *(live VPS Nginx/Certbot cutover pending deploy)*.
+- [x] SIWE authentication signs against domain `chat.erdmko.dev`, sets a host-only `month_session` cookie scoped solely to `chat.erdmko.dev`, and preserves existing wallet paid access from SQLite.
+- [x] Legacy URLs on `https://erdmko.dev/chat`, `/chat?room=...`, `/chat/{room}`, and `/chat/private/{slug}` return `301 Moved Permanently` to the corresponding `https://chat.erdmko.dev/` / `/public/{room}` / `/private/{slug}` URL.
+- [x] Homepage tools/games (`/tetris`, `/tennis`, `/month`, `/base64`) return `404` on `chat.erdmko.dev` and continue working on `erdmko.dev`.
+- [x] `robots.txt` and `sitemap.xml` are host-specific: apex sitemap omits `/chat`; `chat.erdmko.dev/sitemap.xml` lists only `https://chat.erdmko.dev/`.
+- [x] The host-routing helper (`server/src/pages/domains.rs`) and env config establish a clean pattern reusable for future `<product>.erdmko.dev` sub-products.
+- [x] `bazel test //...` (17/17) and full Puppeteer E2E (`cd tests/e2e && npm test -- --runInBand`, 6/6 suites, 26/26 tests) pass over `chat.localhost`.

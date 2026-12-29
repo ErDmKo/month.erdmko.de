@@ -70,8 +70,9 @@ Paid chat onboarding (`SIWE` + direct ETH transfer) is configured through
 - `PAYMENT_RECIPIENT_ADDRESS` (default `0xeff121f128e0e64c0e64ae8eb6eb042a0e5aa81c`)
 - `MIN_PAYMENT_WEI` (default `1000000000000000` — `0.001 ETH`)
 - `ACCESS_DURATION_SECS` (default `157680000` — 5 years)
+- `CHAT_DOMAIN` (default `chat.erdmko.dev` — host-routed sub-product domain serving `/`, `/public/{room}`, `/private/{slug}`, and `/ws/chat`; apex `/chat*` paths permanently redirect `301` to `CHAT_DOMAIN`)
 
-For `/chat` product positioning, key differentiators, honest technical boundaries, and target audience notes, see [`docs/chat-positioning.md`](docs/chat-positioning.md).
+For `chat.erdmko.dev` product positioning, key differentiators, honest technical boundaries, and target audience notes, see [`docs/chat-positioning.md`](docs/chat-positioning.md).
 
 ### Health & version check
 

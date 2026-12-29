@@ -27,13 +27,13 @@ export class ChatOnboardingPage extends BasePage {
 
     async openLanding(roomQuery?: string): Promise<number> {
         const suffix = roomQuery
-            ? `/chat?room=${encodeURIComponent(roomQuery)}`
-            : '/chat';
+            ? `/?room=${encodeURIComponent(roomQuery)}`
+            : '/';
         return this.gotoPath(suffix);
     }
 
     async openRoomExpectingRedirect(roomId: string): Promise<void> {
-        await this.gotoPath(`/chat/${encodeURIComponent(roomId)}`);
+        await this.gotoPath(`/public/${encodeURIComponent(roomId)}`);
     }
 
     async connectWallet(): Promise<void> {

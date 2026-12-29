@@ -3,21 +3,12 @@ use log::error;
 use std::sync::{Arc, RwLock};
 use tera::{Context, Tera};
 
+use super::domains;
 use crate::app::AppCtx;
 use crate::version;
 
-pub fn site_url() -> String {
-    let raw = std::env::var("DOMAIN")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| option_env!("DOMAIN").map(str::to_string))
-        .unwrap_or_else(|| "erdmko.dev".to_string());
-    let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
-    } else {
-        format!("https://{trimmed}")
-    }
+pub fn site_url_for_req(req: &HttpRequest) -> String {
+    domains::site_url_for_req(req)
 }
 
 pub async fn render(req: HttpRequest, template: &str, ctx: &Context) -> Result<HttpResponse> {
@@ -39,7 +30,7 @@ pub async fn render_with_status(
         if !ctx.contains_key("asset_version") {
             ctx.insert("asset_version", version::short_commit(version::commit()));
         }
-        let base = site_url();
+        let base = site_url_for_req(&req);
         if !ctx.contains_key("site_url") {
             ctx.insert("site_url", &base);
         }

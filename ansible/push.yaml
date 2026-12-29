@@ -45,6 +45,7 @@
         PAYMENT_RECIPIENT_ADDRESS={{ payment_recipient_address }}
         MIN_PAYMENT_WEI={{ min_payment_wei }}
         ACCESS_DURATION_SECS={{ access_duration_secs }}
+        CHAT_DOMAIN={{ chat_domain }}
   - name: Stop docker container
     ansible.builtin.shell: |
       docker stop {{ app_name }} || true

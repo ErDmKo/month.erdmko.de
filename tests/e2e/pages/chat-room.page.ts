@@ -41,7 +41,7 @@ export class ChatRoomPage extends BasePage {
 
     async openRoom(roomId: string): Promise<number> {
         const status = await this.gotoPath(
-            `/chat/${encodeURIComponent(roomId)}`
+            `/public/${encodeURIComponent(roomId)}`
         );
         await this.waitUntilReady();
         return status;
@@ -360,7 +360,7 @@ export class ChatRoomPage extends BasePage {
         bodyText: string;
     }> {
         const status = await this.gotoPath(
-            `/chat/private/${encodeURIComponent(roomSlug)}`
+            `/private/${encodeURIComponent(roomSlug)}`
         );
         const { heading, bodyText } = await this.page.evaluate(() => ({
             heading: document.querySelector('h1')?.textContent?.trim() ?? '',
@@ -372,13 +372,13 @@ export class ChatRoomPage extends BasePage {
     async waitForPrivateRoomUrl(timeoutMs = PAGE_TIMEOUT_MS): Promise<string> {
         await this.page.waitForFunction(
             () =>
-                location.pathname.startsWith('/chat/private/') &&
-                location.pathname.length > '/chat/private/'.length &&
+                location.pathname.startsWith('/private/') &&
+                location.pathname.length > '/private/'.length &&
                 location.search === '',
             { timeout: timeoutMs }
         );
         return this.page.evaluate(() =>
-            decodeURIComponent(location.pathname.slice('/chat/private/'.length))
+            decodeURIComponent(location.pathname.slice('/private/'.length))
         );
     }
 

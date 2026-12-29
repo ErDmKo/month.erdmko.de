@@ -8,7 +8,7 @@ import puppeteer, { Browser } from 'puppeteer';
 import { ChatOnboardingPage, createIsolatedPageSession } from '../pages';
 import type { ChatRoomPage, IsolatedPageSession } from '../pages';
 
-const baseUrl = () => `http://127.0.0.1:${process.env.E2E_SERVER_PORT}`;
+const baseUrl = () => `http://chat.localhost:${process.env.E2E_SERVER_PORT}`;
 const uniqueRoom = () => `room-${Math.random().toString(36).slice(2)}`;
 
 let browser: Browser;
@@ -16,7 +16,11 @@ let browser: Browser;
 beforeAll(async () => {
     browser = await puppeteer.launch({
         headless: true,
-        args: ['--no-sandbox', '--disable-setuid-sandbox'],
+        args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--host-resolver-rules=MAP chat.localhost 127.0.0.1',
+        ],
     });
 });
 

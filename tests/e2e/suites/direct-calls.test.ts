@@ -13,7 +13,7 @@ import {
     createIsolatedPageSession,
 } from '../pages';
 
-const baseUrl = () => `http://127.0.0.1:${process.env.E2E_SERVER_PORT}`;
+const baseUrl = () => `http://chat.localhost:${process.env.E2E_SERVER_PORT}`;
 
 const shortWallet = (wallet: string): string =>
     `${wallet.slice(0, 6)}…${wallet.slice(-4)}`;
@@ -28,6 +28,7 @@ beforeAll(async () => {
             '--disable-setuid-sandbox',
             '--use-fake-ui-for-media-stream',
             '--use-fake-device-for-media-stream',
+            '--host-resolver-rules=MAP chat.localhost 127.0.0.1',
         ],
     });
 });
@@ -179,7 +180,7 @@ describe('direct 1-on-1 calls, room-less /ws/chat, and private room ACL E2E', ()
                 bobLanding.calls.waitForHidden(),
                 aliceLanding.waitForCallNotice('Call declined.'),
             ]);
-            expect(aliceLanding.currentUrl()).toBe(`${baseUrl()}/chat`);
+            expect(aliceLanding.currentUrl()).toBe(`${baseUrl()}/`);
 
             // 2. Immediate retry by Alice is rejected by the persisted 1-hour decline ban
             await aliceLanding.initiateCall(bob.wallet.address);
@@ -260,7 +261,7 @@ describe('direct 1-on-1 calls, room-less /ws/chat, and private room ACL E2E', ()
                 bobTab2.calls.waitForHidden(),
             ]);
             expect(aliceSlug).toBe(bobSlug);
-            expect(bobTab2.currentUrl()).toBe(`${baseUrl()}/chat`);
+            expect(bobTab2.currentUrl()).toBe(`${baseUrl()}/`);
             expect(await bobTab2.callNoticeText()).toBe('');
             expect(await bobTab2.callErrorText()).toBe('');
 

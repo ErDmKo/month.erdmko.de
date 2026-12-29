@@ -16,7 +16,7 @@ import { ChatOnboardingPage, createIsolatedPageSession } from '../pages';
 let browser: Browser;
 let telemetryServer: ServerHandle;
 
-const serverBaseUrl = () => `http://127.0.0.1:${telemetryServer.port}`;
+const serverBaseUrl = () => `http://chat.localhost:${telemetryServer.port}`;
 
 async function waitForStdoutMatch(
     predicate: (stdout: string) => boolean,
@@ -37,7 +37,11 @@ beforeAll(async () => {
     telemetryServer = await startServer({ skipBuild: true });
     browser = await puppeteer.launch({
         headless: true,
-        args: ['--no-sandbox', '--disable-setuid-sandbox'],
+        args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--host-resolver-rules=MAP chat.localhost 127.0.0.1',
+        ],
     });
 });
 
@@ -87,7 +91,7 @@ describe('client error telemetry E2E (POST /telemetry -> server stdout)', () => 
             expect(stdout).toContain('severity=ERROR');
             expect(stdout).toContain('chain_id=1');
             expect(stdout).toContain('providers=ethereum,phantom');
-            expect(stdout).toContain('path="/chat"');
+            expect(stdout).toContain('path="/"');
         } finally {
             await session.close();
         }

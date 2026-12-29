@@ -14,6 +14,8 @@ let browser: Browser;
 let session: IsolatedPageSession;
 
 const baseUrl = () => `http://127.0.0.1:${process.env.E2E_SERVER_PORT}`;
+const chatBaseUrl = () =>
+    `http://chat.localhost:${process.env.E2E_SERVER_PORT}`;
 
 beforeAll(async () => {
     browser = await puppeteer.launch({
@@ -23,6 +25,7 @@ beforeAll(async () => {
             '--disable-setuid-sandbox',
             '--use-fake-ui-for-media-stream',
             '--use-fake-device-for-media-stream',
+            '--host-resolver-rules=MAP chat.localhost 127.0.0.1',
         ],
     });
 });
@@ -104,7 +107,7 @@ describe('optimized browser bundles', () => {
     test('chat preserves dataset room IDs and binary message exchange', async () => {
         const roomId = `closure-${Date.now()}`;
         const nick = `closure_${Date.now()}`;
-        const onboarding = new ChatOnboardingPage(session.page, baseUrl());
+        const onboarding = new ChatOnboardingPage(session.page, chatBaseUrl());
         const { roomPage } = await onboarding.onboardAndEnterRoom(roomId, {
             nickname: nick,
         });
@@ -119,7 +122,7 @@ describe('optimized browser bundles', () => {
         try {
             const peerOnboarding = new ChatOnboardingPage(
                 peerSession.page,
-                baseUrl()
+                chatBaseUrl()
             );
             const { roomPage: peerRoom } =
                 await peerOnboarding.onboardAndEnterRoom(roomId, {
@@ -138,7 +141,7 @@ describe('optimized browser bundles', () => {
     });
 
     test('chat voice preserves native media and WebRTC option properties', async () => {
-        const onboarding = new ChatOnboardingPage(session.page, baseUrl());
+        const onboarding = new ChatOnboardingPage(session.page, chatBaseUrl());
         const { roomPage } = await onboarding.onboardAndEnterRoom(
             `closure-voice-${Date.now()}`
         );

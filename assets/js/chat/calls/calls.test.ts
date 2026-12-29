@@ -774,5 +774,5 @@ test('initChatRoom leaves active voice and navigates to private room on ServerCa
         ),
         true
     );
-    assert.deepEqual(navigated, ['/chat/private/cafebabe?autovoice=1']);
+    assert.deepEqual(navigated, ['/private/cafebabe?autovoice=1']);
 });

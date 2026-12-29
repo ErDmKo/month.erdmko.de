@@ -6,6 +6,7 @@
  * All DOM/navigation interactions go strictly through `ChatOnboardingPage` and `ChatRoomPage`.
  */
 import * as fs from 'fs';
+import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 import puppeteer, { Browser } from 'puppeteer';
@@ -19,9 +20,36 @@ import {
     createIsolatedPageSession,
 } from '../pages';
 
-const baseUrl = () => `http://127.0.0.1:${process.env.E2E_SERVER_PORT}`;
+const baseUrl = () => `http://chat.localhost:${process.env.E2E_SERVER_PORT}`;
 const rpcUrl = () =>
     process.env.E2E_RPC_URL || `http://127.0.0.1:${process.env.E2E_RPC_PORT}`;
+
+function rawHttpGet(
+    port: number,
+    hostHeader: string,
+    reqPath: string
+): Promise<{ status: number; location: string | undefined }> {
+    return new Promise((resolve, reject) => {
+        const req = http.request(
+            {
+                hostname: '127.0.0.1',
+                port,
+                path: reqPath,
+                method: 'GET',
+                headers: { Host: hostHeader },
+            },
+            (res) => {
+                res.resume();
+                resolve({
+                    status: res.statusCode ?? 0,
+                    location: res.headers.location,
+                });
+            }
+        );
+        req.on('error', reject);
+        req.end();
+    });
+}
 
 let browser: Browser;
 
@@ -32,6 +60,7 @@ beforeAll(async () => {
             '--no-sandbox',
             '--disable-setuid-sandbox',
             '--ignore-certificate-errors',
+            '--host-resolver-rules=MAP chat.localhost 127.0.0.1',
         ],
     });
 });
@@ -50,10 +79,10 @@ describe('paid wallet onboarding & security E2E', () => {
             const wallet = await installMockWallet(session.page);
             const onboarding = new ChatOnboardingPage(session.page, baseUrl());
 
-            // 1. Visiting /chat/{room} anonymously redirects to /chat?room={room}
+            // 1. Visiting /public/{room} anonymously redirects to /?room={room}
             await onboarding.openRoomExpectingRedirect(roomId);
             expect(onboarding.currentUrl()).toBe(
-                `${baseUrl()}/chat?room=${roomId}`
+                `${baseUrl()}/?room=${roomId}`
             );
             await onboarding.waitForNotice(
                 `Authorization required to join #${roomId}`
@@ -78,13 +107,13 @@ describe('paid wallet onboarding & security E2E', () => {
             expect(sessionCookie).toBeDefined();
             expect(sessionCookie?.httpOnly).toBe(true);
 
-            // 3. Enter nickname & Pay & Unlock Chat -> auto-redirects to /chat/{room}
+            // 3. Enter nickname & Pay & Unlock Chat -> auto-redirects to /public/{room}
             await onboarding.enterNickname(nick);
             await onboarding.payAndUnlock();
 
             const roomPage = new ChatRoomPage(session.page, baseUrl());
             await roomPage.waitUntilReady();
-            expect(roomPage.currentUrl()).toBe(`${baseUrl()}/chat/${roomId}`);
+            expect(roomPage.currentUrl()).toBe(`${baseUrl()}/public/${roomId}`);
             expect(wallet.sentTxs.length).toBe(1);
             expect(wallet.sentTxs[0]?.value).toBe('0x38d7ea4c68000');
 
@@ -158,7 +187,7 @@ describe('paid wallet onboarding & security E2E', () => {
             await onboarding.enterNickname(freeNick);
             await onboarding.payAndUnlock();
             await roomPage.waitUntilReady();
-            expect(roomPage.currentUrl()).toBe(`${baseUrl()}/chat/${roomId}`);
+            expect(roomPage.currentUrl()).toBe(`${baseUrl()}/public/${roomId}`);
             expect(wallet.sentTxs.length).toBe(1);
             expect(session.errors).toEqual([]);
         } finally {
@@ -224,12 +253,33 @@ describe('paid wallet onboarding & security E2E', () => {
     });
 
     test('anonymous and unpaid clients cannot open room HTML or WebSocket, and SQLite state persists across server restart', async () => {
-        // 1. Anonymous HTTP GET /chat/general returns 303 redirect (not room HTML)
-        const anonRoomRes = await fetch(`${baseUrl()}/chat/general`, {
-            redirect: 'manual',
-        });
+        // 1. Anonymous HTTP GET /public/general on chat subdomain returns 303 redirect (not room HTML),
+        //    legacy apex /chat/general returns 301 to chat subdomain, and homepage /tetris returns 404 on chat host
+        const serverPort = Number(process.env.E2E_SERVER_PORT);
+        const anonRoomRes = await rawHttpGet(
+            serverPort,
+            `chat.localhost:${serverPort}`,
+            '/public/general'
+        );
         expect(anonRoomRes.status).toBe(303);
-        expect(anonRoomRes.headers.get('location')).toBe('/chat?room=general');
+        expect(anonRoomRes.location).toBe('/?room=general');
+
+        const legacyRedirect = await rawHttpGet(
+            serverPort,
+            `localhost:${serverPort}`,
+            '/chat/general'
+        );
+        expect(legacyRedirect.status).toBe(301);
+        expect(legacyRedirect.location).toBe(
+            `http://chat.localhost:${serverPort}/public/general`
+        );
+
+        const isolatedHomepage = await rawHttpGet(
+            serverPort,
+            `chat.localhost:${serverPort}`,
+            '/tetris'
+        );
+        expect(isolatedHomepage.status).toBe(404);
 
         // 2. Anonymous WebSocket upgrade in isolated browser context fails immediately without delivering room frames
         const anonSession = await createIsolatedPageSession(browser);
@@ -270,7 +320,7 @@ describe('paid wallet onboarding & security E2E', () => {
         const nick = `sepolia_${Date.now()}`;
 
         try {
-            const srv1BaseUrl = `http://127.0.0.1:${srv.port}`;
+            const srv1BaseUrl = `http://chat.localhost:${srv.port}`;
             const wallet = await installMockWallet(session.page, {
                 rpcUrl: dedicatedRpc.url,
                 initialChainIdHex: '0x1', // Starts on Mainnet -> auto-switches to Sepolia (0xaa36a7)
@@ -316,7 +366,7 @@ describe('paid wallet onboarding & security E2E', () => {
                 skipBuild: true,
             });
 
-            const srv2BaseUrl = `http://127.0.0.1:${srv.port}`;
+            const srv2BaseUrl = `http://chat.localhost:${srv.port}`;
             const room2 = new ChatRoomPage(session.page, srv2BaseUrl);
             await room2.setSessionCookie(savedCookieValue, srv2BaseUrl);
             await room2.openRoom(roomSlug);
@@ -339,7 +389,10 @@ describe('paid wallet onboarding & security E2E', () => {
         const roomId = `tls-wss-${Date.now()}`;
 
         try {
-            const onboarding = new ChatOnboardingPage(session.page, proxy.url);
+            const onboarding = new ChatOnboardingPage(
+                session.page,
+                proxy.chatUrl
+            );
 
             // Anonymous wss:// upgrade through TLS proxy is rejected cleanly
             await onboarding.openLanding();
@@ -350,7 +403,9 @@ describe('paid wallet onboarding & security E2E', () => {
             // Full SIWE + ETH payment + Secure cookie + wss:// auto-join over https://
             const { roomPage, wallet } =
                 await onboarding.onboardAndEnterRoom(roomId);
-            expect(roomPage.currentUrl()).toBe(`${proxy.url}/chat/${roomId}`);
+            expect(roomPage.currentUrl()).toBe(
+                `${proxy.chatUrl}/public/${roomId}`
+            );
             expect(wallet.sentTxs.length).toBe(1);
 
             const cookies = await roomPage.cookies();

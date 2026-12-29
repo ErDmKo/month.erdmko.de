@@ -476,15 +476,15 @@ test('WebSocket sends CLIENT_FRAME_PING on interval and redirects to onboarding 
     assert.equal(state![CHAT_UI_STATE_HAS_ACTIVE_ACCESS][SIGNAL_GET](), false);
     assert.equal(
         `${socketCtx.location.pathname}${socketCtx.location.search}`,
-        '/chat?room=test-room'
+        '/?room=test-room'
     );
 });
 
-test('initChatUi on /chat/private/{slug} redirects revoked session to /chat without leaking slug', () => {
+test('initChatUi on /private/{slug} redirects revoked session to / without leaking slug', () => {
     const incoming: ((event: ServerFramePayload) => void)[] = [];
     const outgoing = observer<ClientFramePayload>();
     const socketCtx = createTestWindow({
-        url: 'http://localhost/chat/private/0123456789abcdef0123456789abcdef',
+        url: 'http://chat.localhost/private/0123456789abcdef0123456789abcdef',
         overrides: {
             WebSocket: class {
                 OPEN = 1;
@@ -517,7 +517,7 @@ test('initChatUi on /chat/private/{slug} redirects revoked session to /chat with
     );
     assert.equal(
         `${socketCtx.location.pathname}${socketCtx.location.search}`,
-        '/chat'
+        '/'
     );
 });
 
@@ -721,19 +721,19 @@ test('initChatOnboarding reacts to chainChanged, accountsChanged, and unauthenti
 
 test('consumeAutoVoiceParam strips autovoice=1 while preserving other params and hash', () => {
     const ctx = createTestWindow({
-        url: 'https://erdmko.dev/chat/private/abc123?foo=bar&autovoice=1#top',
+        url: 'https://chat.erdmko.dev/private/abc123?foo=bar&autovoice=1#top',
     });
 
     assert.equal(consumeAutoVoiceParam(ctx), true);
-    assert.equal(ctx.location.pathname, '/chat/private/abc123');
+    assert.equal(ctx.location.pathname, '/private/abc123');
     assert.equal(ctx.location.search, '?foo=bar');
     assert.equal(ctx.location.hash, '#top');
 
     const plainCtx = createTestWindow({
-        url: 'https://erdmko.dev/chat/private/abc123',
+        url: 'https://chat.erdmko.dev/private/abc123',
     });
     assert.equal(consumeAutoVoiceParam(plainCtx), false);
-    assert.equal(plainCtx.location.pathname, '/chat/private/abc123');
+    assert.equal(plainCtx.location.pathname, '/private/abc123');
     assert.equal(plainCtx.location.search, '');
 });
 
@@ -751,7 +751,7 @@ test('initChatUi strips ?autovoice=1 and emits CHAT_UI_VOICE_JOIN once after SER
     }
 
     const ctx = createTestWindow({
-        url: 'https://erdmko.dev/chat/private/deadbeef?autovoice=1',
+        url: 'https://chat.erdmko.dev/private/deadbeef?autovoice=1',
         overrides: {
             WebSocket: StubWebSocket,
         },
@@ -771,7 +771,7 @@ test('initChatUi strips ?autovoice=1 and emits CHAT_UI_VOICE_JOIN once after SER
         }
     );
 
-    assert.equal(ctx.location.pathname, '/chat/private/deadbeef');
+    assert.equal(ctx.location.pathname, '/private/deadbeef');
     assert.equal(ctx.location.search, '');
 
     // First SERVER_FRAME_JOINED triggers CHAT_UI_JOINED followed by CHAT_UI_VOICE_JOIN
@@ -797,7 +797,7 @@ test('initChatUi strips ?autovoice=1 and emits CHAT_UI_VOICE_JOIN once after SER
 
 test('mountChatUi renders reactive Enable Audio fallback button and emits CHAT_UI_VOICE_ENABLE_AUDIO', () => {
     const ctx = createTestWindow({
-        url: 'https://erdmko.dev/chat/private/deadbeef',
+        url: 'https://chat.erdmko.dev/private/deadbeef',
     });
     const root = ctx.document.createElement('div');
     root.dataset['roomId'] = 'deadbeef';
@@ -825,7 +825,7 @@ test('mountChatUi renders reactive Enable Audio fallback button and emits CHAT_U
     assert.equal(enableBtn.hidden, true);
 });
 
-test('initChatOnboarding navigates to /chat/private/<slug>?autovoice=1 on ServerCallAccepted', async () => {
+test('initChatOnboarding navigates to /private/<slug>?autovoice=1 on ServerCallAccepted', async () => {
     const sockets: FakeWs[] = [];
     class FakeWs {
         static OPEN = 1;
@@ -889,5 +889,5 @@ test('initChatOnboarding navigates to /chat/private/<slug>?autovoice=1 on Server
     await new Promise((r) => setTimeout(r, 15));
 
     assert.deepEqual(navigated, [buildPrivateRoomCallUrl('a1b2c3d4')]);
-    assert.equal(navigated[0], '/chat/private/a1b2c3d4?autovoice=1');
+    assert.equal(navigated[0], '/private/a1b2c3d4?autovoice=1');
 });

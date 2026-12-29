@@ -15,8 +15,8 @@ use crate::auth::payment::{
 };
 use crate::auth::service::{normalize_tx_hash, validate_ascii_nickname};
 use crate::auth::siwe::{
-    DEFAULT_SIWE_DOMAIN, SIWE_VERSION, SiweMessage, format_siwe_message, is_allowed_siwe_domain,
-    to_checksum_address, verify_siwe_and_consume_nonce,
+    SIWE_VERSION, SiweMessage, format_siwe_message, is_allowed_siwe_domain, to_checksum_address,
+    verify_siwe_and_consume_nonce,
 };
 use crate::auth::{NONCE_TTL_SECS, SESSION_COOKIE_NAME, SESSION_TTL_SECS};
 use crate::generated::chat::{
@@ -130,7 +130,12 @@ fn resolve_siwe_domain_and_uri(req: &HttpRequest) -> (String, String) {
         let trimmed = origin.trim().trim_end_matches('/');
         if let Some(authority) = extract_url_authority(trimmed) {
             if is_allowed_siwe_domain(authority) {
-                return (authority.to_string(), format!("{trimmed}/chat"));
+                let path = if crate::pages::domains::is_chat_host_str(authority) {
+                    "/"
+                } else {
+                    "/chat"
+                };
+                return (authority.to_string(), format!("{trimmed}{path}"));
             }
         }
     }
@@ -142,7 +147,9 @@ fn resolve_siwe_domain_and_uri(req: &HttpRequest) -> (String, String) {
     {
         let authority = host.trim();
         if is_allowed_siwe_domain(authority) {
-            let is_local = authority.starts_with("localhost") || authority.starts_with("127.0.0.1");
+            let is_local = authority.starts_with("localhost")
+                || authority.starts_with("chat.localhost")
+                || authority.starts_with("127.0.0.1");
             let scheme = req
                 .headers()
                 .get("x-forwarded-proto")
@@ -150,16 +157,21 @@ fn resolve_siwe_domain_and_uri(req: &HttpRequest) -> (String, String) {
                 .map(str::trim)
                 .filter(|s| *s == "http" || *s == "https")
                 .unwrap_or(if is_local { "http" } else { "https" });
+            let path = if crate::pages::domains::is_chat_host_str(authority) {
+                "/"
+            } else {
+                "/chat"
+            };
             return (
                 authority.to_string(),
-                format!("{scheme}://{authority}/chat"),
+                format!("{scheme}://{authority}{path}"),
             );
         }
     }
 
     (
-        DEFAULT_SIWE_DOMAIN.to_string(),
-        format!("https://{DEFAULT_SIWE_DOMAIN}/chat"),
+        crate::pages::domains::chat_domain(),
+        format!("{}/", crate::pages::domains::chat_origin()),
     )
 }
 
@@ -627,7 +639,7 @@ mod tests {
         assert_eq!(issued.wallet_address, expected_checksum);
         assert_eq!(issued.nonce.len(), 32);
         assert!(issued.siwe_message.starts_with(&format!(
-            "erdmko.dev wants you to sign in with your Ethereum account:\n{expected_checksum}\n\n"
+            "chat.erdmko.dev wants you to sign in with your Ethereum account:\n{expected_checksum}\n\n"
         )));
 
         // 2. Sign server-generated EIP-4361 message with PRIV_KEY_1

@@ -6,19 +6,22 @@ mod voice;
 
 use super::{
     chat_landing_page_handler, chat_private_room_page_handler, chat_room_page_handler,
-    is_public_chat_room, sanitize_room_slug,
+    is_public_chat_room, legacy_chat_landing_redirect_handler,
+    legacy_chat_private_room_redirect_handler, legacy_chat_room_redirect_handler,
+    sanitize_room_slug,
 };
 use crate::auth::SESSION_COOKIE_NAME;
 use crate::auth::db::{create_session, record_payment_and_extend_access};
 use crate::auth::payment::PaymentConfig;
 use crate::pages::{
-    base64_page_handler, main_page_handler, month_page_handler, random_page_handler,
-    sitemap_xml_handler, slugify_page_handler, tennis_page_handler, tetris_page_handler,
+    apex_host_guard, base64_page_handler, chat_host_guard, main_page_handler, month_page_handler,
+    random_page_handler, robots_txt_handler, sitemap_xml_handler, slugify_page_handler,
+    tennis_page_handler, tetris_page_handler,
 };
 use actix_web::{
     App,
     http::{StatusCode, header},
-    test, web,
+    middleware, test, web,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -54,7 +57,7 @@ async fn room_slug_sanitization_and_public_room_classification() {
 }
 
 #[actix_web::test]
-async fn sitemap_xml_lists_only_publicly_crawlable_pages_and_every_entry_resolves_200() {
+async fn sitemap_xml_and_robots_txt_are_host_scoped_and_every_entry_resolves_200() {
     let (templates, css) = load_test_templates_and_css();
     let base_ctx = helpers::setup_ctx();
     let app_ctx = web::Data::new(crate::app::AppCtx {
@@ -65,49 +68,192 @@ async fn sitemap_xml_lists_only_publicly_crawlable_pages_and_every_entry_resolve
 
     let app = test::init_service(
         App::new()
+            .wrap(middleware::NormalizePath::trim())
             .app_data(app_ctx)
             .app_data(templates)
+            .service(robots_txt_handler)
             .service(sitemap_xml_handler)
-            .service(main_page_handler)
-            .service(chat_landing_page_handler)
-            .service(chat_room_page_handler)
-            .service(base64_page_handler)
-            .service(random_page_handler)
-            .service(month_page_handler)
-            .service(slugify_page_handler)
-            .service(tetris_page_handler)
-            .service(tennis_page_handler),
+            .service(
+                web::scope("")
+                    .guard(chat_host_guard())
+                    .service(chat_landing_page_handler)
+                    .service(chat_private_room_page_handler)
+                    .service(chat_room_page_handler),
+            )
+            .service(
+                web::scope("")
+                    .guard(apex_host_guard())
+                    .service(main_page_handler)
+                    .service(legacy_chat_landing_redirect_handler)
+                    .service(legacy_chat_private_room_redirect_handler)
+                    .service(legacy_chat_room_redirect_handler)
+                    .service(base64_page_handler)
+                    .service(random_page_handler)
+                    .service(month_page_handler)
+                    .service(slugify_page_handler)
+                    .service(tetris_page_handler)
+                    .service(tennis_page_handler),
+            ),
     )
     .await;
 
-    let req = test::TestRequest::get().uri("/sitemap.xml").to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body = test::read_body(resp).await;
-    let xml = std::str::from_utf8(&body).expect("utf-8 xml");
+    // 1. Apex sitemap omits /chat and every entry resolves 200 OK on erdmko.dev
+    let apex_sitemap_resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/sitemap.xml")
+            .insert_header((header::HOST, "erdmko.dev"))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(apex_sitemap_resp.status(), StatusCode::OK);
+    let apex_xml_bytes = test::read_body(apex_sitemap_resp).await;
+    let apex_xml = std::str::from_utf8(&apex_xml_bytes).expect("utf-8 xml");
+    assert!(!apex_xml.contains("/chat"));
+    assert!(!apex_xml.contains("/public/"));
 
-    assert!(xml.contains("<loc>https://erdmko.dev/chat</loc>"));
-    assert!(!xml.contains("/chat/general"));
-    assert!(!xml.contains("/chat/rust"));
-    assert!(!xml.contains("/chat/web3"));
-    assert!(!xml.contains("/chat/voice"));
-
-    let mut loc_count = 0usize;
-    for chunk in xml.split("<loc>").skip(1) {
+    let mut apex_loc_count = 0usize;
+    for chunk in apex_xml.split("<loc>").skip(1) {
         let loc = chunk.split("</loc>").next().expect("closing </loc>");
         let path = loc
             .strip_prefix("https://erdmko.dev")
-            .expect("sitemap URL should start with site_url");
-        let page_resp =
-            test::call_service(&app, test::TestRequest::get().uri(path).to_request()).await;
+            .expect("apex sitemap URL should start with apex origin");
+        let page_resp = test::call_service(
+            &app,
+            test::TestRequest::get()
+                .uri(path)
+                .insert_header((header::HOST, "erdmko.dev"))
+                .to_request(),
+        )
+        .await;
         assert_eq!(
             page_resp.status(),
             StatusCode::OK,
-            "sitemap path {path} must resolve anonymously to 200 OK"
+            "apex sitemap path {path} must resolve anonymously to 200 OK"
         );
-        loc_count += 1;
+        apex_loc_count += 1;
     }
-    assert!(loc_count >= 8);
+    assert!(apex_loc_count >= 7);
+
+    // 2. Chat subdomain sitemap lists only https://chat.erdmko.dev/ and resolves 200 OK
+    let chat_sitemap_resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/sitemap.xml")
+            .insert_header((header::HOST, "chat.erdmko.dev"))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(chat_sitemap_resp.status(), StatusCode::OK);
+    let chat_xml_bytes = test::read_body(chat_sitemap_resp).await;
+    let chat_xml = std::str::from_utf8(&chat_xml_bytes).expect("utf-8 xml");
+    assert!(chat_xml.contains("<loc>https://chat.erdmko.dev/</loc>"));
+    assert!(!chat_xml.contains("/public/general"));
+    assert!(!chat_xml.contains("/private/"));
+
+    let chat_home_resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/")
+            .insert_header((header::HOST, "chat.erdmko.dev"))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(chat_home_resp.status(), StatusCode::OK);
+
+    // 3. robots.txt is host-specific
+    let apex_robots = test::read_body(
+        test::call_service(
+            &app,
+            test::TestRequest::get()
+                .uri("/robots.txt")
+                .insert_header((header::HOST, "erdmko.dev"))
+                .to_request(),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        std::str::from_utf8(&apex_robots)
+            .unwrap()
+            .contains("Sitemap: https://erdmko.dev/sitemap.xml")
+    );
+
+    let chat_robots = test::read_body(
+        test::call_service(
+            &app,
+            test::TestRequest::get()
+                .uri("/robots.txt")
+                .insert_header((header::HOST, "chat.erdmko.dev"))
+                .to_request(),
+        )
+        .await,
+    )
+    .await;
+    let chat_robots_str = std::str::from_utf8(&chat_robots).unwrap();
+    assert!(chat_robots_str.contains("Sitemap: https://chat.erdmko.dev/sitemap.xml"));
+    assert!(chat_robots_str.contains("Disallow: /public/"));
+    assert!(chat_robots_str.contains("Disallow: /private/"));
+
+    // 4. Homepage routes are isolated from chat.erdmko.dev (404)
+    for isolated_path in ["/tetris", "/month", "/base64"] {
+        let resp = test::call_service(
+            &app,
+            test::TestRequest::get()
+                .uri(isolated_path)
+                .insert_header((header::HOST, "chat.erdmko.dev"))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::NOT_FOUND,
+            "{isolated_path} must return 404 on chat.erdmko.dev"
+        );
+    }
+
+    // 5. Legacy /chat* routes on erdmko.dev return 301 permanent redirects to chat.erdmko.dev
+    for (legacy_uri, expected_location) in [
+        ("/chat", "https://chat.erdmko.dev/"),
+        (
+            "/chat?room=general",
+            "https://chat.erdmko.dev/?room=general",
+        ),
+        ("/chat/general", "https://chat.erdmko.dev/public/general"),
+        (
+            "/chat/private/deadbeef?autovoice=1",
+            "https://chat.erdmko.dev/private/deadbeef?autovoice=1",
+        ),
+    ] {
+        let resp = test::call_service(
+            &app,
+            test::TestRequest::get()
+                .uri(legacy_uri)
+                .insert_header((header::HOST, "erdmko.dev"))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::MOVED_PERMANENTLY);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            expected_location
+        );
+    }
+
+    // 6. Local dev apex host (localhost:8080) redirects /chat/general -> http://chat.localhost:8080/public/general
+    let local_redir = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/chat/general")
+            .insert_header((header::HOST, "localhost:8080"))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(local_redir.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        local_redir.headers().get(header::LOCATION).unwrap(),
+        "http://chat.localhost:8080/public/general"
+    );
 }
 
 #[actix_web::test]
@@ -137,8 +283,15 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     )
     .await;
 
-    // 1. Anonymous /chat renders configured network, price, duration, and accurate JSON-LD
-    let resp = test::call_service(&app, test::TestRequest::get().uri("/chat").to_request()).await;
+    // 1. Anonymous GET / on chat.erdmko.dev renders configured network, price, duration, and accurate JSON-LD
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/")
+            .insert_header((header::HOST, "chat.erdmko.dev"))
+            .to_request(),
+    )
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
     let html_bytes = test::read_body(resp).await;
     let html = std::str::from_utf8(&html_bytes).expect("utf-8 html");
@@ -160,10 +313,12 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     assert!(html.contains("free off-chain"));
     assert!(html.contains("not end-to-end encrypted"));
     assert!(html.contains("not a privacy or room-access guarantee"));
+    assert!(html.contains("<meta property=\"og:site_name\" content=\"ErDmKo Chat\"/>"));
+    assert!(!html.contains("To home page"));
     assert!(
         html.contains("<meta name=\"robots\" content=\"index, follow, max-image-preview:large\"/>")
     );
-    assert!(html.contains("<link rel=\"canonical\" href=\"https://erdmko.dev/chat\"/>"));
+    assert!(html.contains("<link rel=\"canonical\" href=\"https://chat.erdmko.dev/\"/>"));
 
     // Must not contain unsupported legacy promises or private RPC URL
     let lower_html = html.to_lowercase();
@@ -187,17 +342,19 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     let graph = ld_json["@graph"].as_array().expect("@graph array");
     let web_app = &graph[0];
     assert_eq!(web_app["@type"], "WebApplication");
+    assert_eq!(web_app["url"], "https://chat.erdmko.dev/");
     assert_eq!(web_app["offers"]["price"], "0.002");
     assert_eq!(web_app["offers"]["priceCurrency"], "ETH");
     let faq = &graph[1];
     assert_eq!(faq["@type"], "FAQPage");
     assert_eq!(faq["mainEntity"].as_array().unwrap().len(), 4);
 
-    // 2. Anonymous /chat?room=general uses noindex, follow + canonical /chat
+    // 2. Anonymous /?room=general uses noindex, follow + canonical https://chat.erdmko.dev/
     let invite_resp = test::call_service(
         &app,
         test::TestRequest::get()
-            .uri("/chat?room=general")
+            .uri("/?room=general")
+            .insert_header((header::HOST, "chat.erdmko.dev"))
             .to_request(),
     )
     .await;
@@ -205,22 +362,25 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     let invite_bytes = test::read_body(invite_resp).await;
     let invite_html = std::str::from_utf8(&invite_bytes).unwrap();
     assert!(invite_html.contains("<meta name=\"robots\" content=\"noindex, follow\"/>"));
-    assert!(invite_html.contains("<link rel=\"canonical\" href=\"https://erdmko.dev/chat\"/>"));
+    assert!(invite_html.contains("<link rel=\"canonical\" href=\"https://chat.erdmko.dev/\"/>"));
     assert!(invite_html.contains("#general"));
 
-    // 3. Anonymous /chat/general redirects 303 to /chat?room=general
+    // 3. Anonymous /public/general redirects 303 to /?room=general
     let anon_room_resp = test::call_service(
         &app,
-        test::TestRequest::get().uri("/chat/general").to_request(),
+        test::TestRequest::get()
+            .uri("/public/general")
+            .insert_header((header::HOST, "chat.erdmko.dev"))
+            .to_request(),
     )
     .await;
     assert_eq!(anon_room_resp.status(), StatusCode::SEE_OTHER);
     assert_eq!(
         anon_room_resp.headers().get(header::LOCATION).unwrap(),
-        "/chat?room=general"
+        "/?room=general"
     );
 
-    // 4. Paid authenticated /chat/general emits noindex, nofollow (even for curated rooms)
+    // 4. Paid authenticated /public/general emits noindex, nofollow (even for curated rooms)
     let wallet = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
     let now_unix = chrono::Utc::now().timestamp();
     let session = {
@@ -239,7 +399,8 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     let paid_room_resp = test::call_service(
         &app,
         test::TestRequest::get()
-            .uri("/chat/general")
+            .uri("/public/general")
+            .insert_header((header::HOST, "chat.erdmko.dev"))
             .insert_header((
                 header::COOKIE,
                 format!("{SESSION_COOKIE_NAME}={}", session.token),
@@ -291,22 +452,26 @@ async fn private_room_http_acl_renders_peer_header_for_members_and_403_html_for_
     )
     .await;
 
-    let private_uri = format!("/chat/private/{}", private_room.slug);
+    let private_uri = format!("/private/{}", private_room.slug);
 
-    // 1. Anonymous request to /chat/private/{slug} redirects 303 to /chat (no slug leak)
+    // 1. Anonymous request to /private/{slug} redirects 303 to / (no slug leak)
     let anon_resp = test::call_service(
         &app,
-        test::TestRequest::get().uri(&private_uri).to_request(),
+        test::TestRequest::get()
+            .uri(&private_uri)
+            .insert_header((header::HOST, "chat.erdmko.dev"))
+            .to_request(),
     )
     .await;
     assert_eq!(anon_resp.status(), StatusCode::SEE_OTHER);
-    assert_eq!(anon_resp.headers().get(header::LOCATION).unwrap(), "/chat");
+    assert_eq!(anon_resp.headers().get(header::LOCATION).unwrap(), "/");
 
-    // 2. Alice (member) loads /chat/private/{slug} → 200 OK with peer nickname "bob"
+    // 2. Alice (member) loads /private/{slug} → 200 OK with peer nickname "bob"
     let alice_resp = test::call_service(
         &app,
         test::TestRequest::get()
             .uri(&private_uri)
+            .insert_header((header::HOST, "chat.erdmko.dev"))
             .insert_header((header::COOKIE, cookie_alice.clone()))
             .to_request(),
     )
@@ -317,11 +482,12 @@ async fn private_room_http_acl_renders_peer_header_for_members_and_403_html_for_
     assert!(alice_html.contains(&format!("data-room-id=\"{}\"", private_room.slug)));
     assert!(alice_html.contains("<meta name=\"robots\" content=\"noindex, nofollow\"/>"));
 
-    // 3. Bob (member) loads /chat/private/{slug} → 200 OK with peer nickname "alice"
+    // 3. Bob (member) loads /private/{slug} → 200 OK with peer nickname "alice"
     let bob_resp = test::call_service(
         &app,
         test::TestRequest::get()
             .uri(&private_uri)
+            .insert_header((header::HOST, "chat.erdmko.dev"))
             .insert_header((header::COOKIE, cookie_bob))
             .to_request(),
     )
@@ -330,11 +496,12 @@ async fn private_room_http_acl_renders_peer_header_for_members_and_403_html_for_
     let bob_html = String::from_utf8(test::read_body(bob_resp).await.to_vec()).unwrap();
     assert!(bob_html.contains("Direct chat with alice"));
 
-    // 4. Charlie (non-member) loads /chat/private/{slug} → 403 Forbidden custom HTML page
+    // 4. Charlie (non-member) loads /private/{slug} → 403 Forbidden custom HTML page
     let charlie_resp = test::call_service(
         &app,
         test::TestRequest::get()
             .uri(&private_uri)
+            .insert_header((header::HOST, "chat.erdmko.dev"))
             .insert_header((header::COOKIE, cookie_charlie.clone()))
             .to_request(),
     )
@@ -346,13 +513,14 @@ async fn private_room_http_acl_renders_peer_header_for_members_and_403_html_for_
     assert!(!charlie_html.contains("alice"));
     assert!(!charlie_html.contains("bob"));
 
-    // 5. Accessing a private room via the public /chat/{slug} route returns 403 for everyone
-    let public_route_uri = format!("/chat/{}", private_room.slug);
+    // 5. Accessing a private room via the public /public/{slug} route returns 403 for everyone
+    let public_route_uri = format!("/public/{}", private_room.slug);
     for cookie in [cookie_alice.clone(), cookie_charlie.clone()] {
         let resp = test::call_service(
             &app,
             test::TestRequest::get()
                 .uri(&public_route_uri)
+                .insert_header((header::HOST, "chat.erdmko.dev"))
                 .insert_header((header::COOKIE, cookie))
                 .to_request(),
         )
@@ -360,12 +528,13 @@ async fn private_room_http_acl_renders_peer_header_for_members_and_403_html_for_
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 
-    // 6. Non-existent or public slug on /chat/private/{slug} returns 403 without creating a room
+    // 6. Non-existent or public slug on /private/{slug} returns 403 without creating a room
     let ghost_slug = "ghostroom1234567890abcdef";
     let ghost_resp = test::call_service(
         &app,
         test::TestRequest::get()
-            .uri(&format!("/chat/private/{ghost_slug}"))
+            .uri(&format!("/private/{ghost_slug}"))
+            .insert_header((header::HOST, "chat.erdmko.dev"))
             .insert_header((header::COOKIE, cookie_alice.clone()))
             .to_request(),
     )
@@ -386,13 +555,14 @@ async fn private_room_http_acl_renders_peer_header_for_members_and_403_html_for_
     };
     assert_eq!(
         ghost_count, 0,
-        "GET /chat/private/{{slug}} must not auto-create rooms"
+        "GET /private/{{slug}} must not auto-create rooms"
     );
 
     let public_via_private_resp = test::call_service(
         &app,
         test::TestRequest::get()
-            .uri("/chat/private/general")
+            .uri("/private/general")
+            .insert_header((header::HOST, "chat.erdmko.dev"))
             .insert_header((header::COOKIE, cookie_alice))
             .to_request(),
     )

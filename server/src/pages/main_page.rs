@@ -3,7 +3,7 @@ use chrono::{Datelike, Local};
 use serde::Serialize;
 use tera::Context;
 
-use super::utils;
+use super::{domains, utils};
 
 #[derive(Serialize)]
 struct MainPageContext<T> {
@@ -48,7 +48,7 @@ impl From<MainPageContext<MainPageLink>> for MainPageContext<MainPageLinkString>
     }
 }
 
-fn get_page_ctx() -> MainPageContext<MainPageLinkString> {
+fn get_page_ctx(chat_href: String) -> MainPageContext<MainPageLinkString> {
     let page_info = MainPageContext {
         is_snow: match Local::now().month() {
             12 | 1 | 2 => true,
@@ -117,11 +117,6 @@ fn get_page_ctx() -> MainPageContext<MainPageLinkString> {
                 href: "/catalog",
                 text: "Catalog",
             },
-            MainPageLink {
-                name: "WebRTC voice & chat rooms",
-                href: "/chat",
-                text: "Open chat",
-            },
         ],
         games: vec![
             MainPageLink {
@@ -136,23 +131,52 @@ fn get_page_ctx() -> MainPageContext<MainPageLinkString> {
             },
         ],
     };
-    let string_context: MainPageContext<MainPageLinkString> = page_info.into();
+    let mut string_context: MainPageContext<MainPageLinkString> = page_info.into();
+    string_context.tools.push(MainPageLinkString {
+        name: "WebRTC voice & chat rooms".to_string(),
+        href: chat_href,
+        text: "Open chat".to_string(),
+    });
     return string_context;
 }
 
 #[get("/")]
 pub async fn main_page_handler(req: HttpRequest) -> impl Responder {
-    let page_ctx = get_page_ctx();
+    let chat_href = format!("{}/", domains::chat_redirect_origin_for_req(&req));
+    let page_ctx = get_page_ctx(chat_href);
     let ctx = Context::from_serialize(page_ctx).unwrap();
     return utils::render(req, "main.html", &ctx).await;
 }
 
+#[get("/robots.txt")]
+pub async fn robots_txt_handler(req: HttpRequest) -> HttpResponse {
+    let base = domains::site_url_for_req(&req);
+    let body = if domains::is_chat_request(&req) {
+        format!(
+            "User-agent: *\nAllow: /\nDisallow: /auth/\nDisallow: /ws/\nDisallow: /telemetry\nDisallow: /public/\nDisallow: /private/\n\nSitemap: {base}/sitemap.xml\n"
+        )
+    } else {
+        format!(
+            "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws/\nDisallow: /telemetry\n\nSitemap: {base}/sitemap.xml\n"
+        )
+    };
+    HttpResponse::Ok()
+        .content_type("text/plain; charset=utf-8")
+        .body(body)
+}
+
 #[get("/sitemap.xml")]
-pub async fn sitemap_xml_handler() -> HttpResponse {
-    let base = utils::site_url();
-    let static_paths = [
-        "/", "/chat", "/base64", "/random", "/month", "/slugify", "/tetris", "/tennis",
-    ];
+pub async fn sitemap_xml_handler(req: HttpRequest) -> HttpResponse {
+    let (base, static_paths): (String, &[&str]) = if domains::is_chat_request(&req) {
+        (domains::chat_origin(), &["/"])
+    } else {
+        (
+            domains::apex_origin(),
+            &[
+                "/", "/base64", "/random", "/month", "/slugify", "/tetris", "/tennis",
+            ],
+        )
+    };
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",

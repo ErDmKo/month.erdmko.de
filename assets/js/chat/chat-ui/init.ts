@@ -175,11 +175,10 @@ export const initChatUi =
             setError(getNicknameValidationError(initialNick));
         }
 
-        const isPrivateRoute =
-            ctx.location.pathname.startsWith('/chat/private/');
+        const isPrivateRoute = ctx.location.pathname.startsWith('/private/');
         const authRedirectUrl = isPrivateRoute
-            ? '/chat'
-            : `/chat?room=${encodeURIComponent(roomId)}`;
+            ? '/'
+            : `/?room=${encodeURIComponent(roomId)}`;
 
         // ── Restore existing HTTP wallet session if present ───────────────────
 

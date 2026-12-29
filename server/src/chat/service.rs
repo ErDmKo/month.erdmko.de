@@ -832,6 +832,9 @@ mod tests {
     fn allowed_origin_matches_siwe_domain_and_rejects_untrusted_origins() {
         assert!(is_allowed_origin("https://erdmko.dev"));
         assert!(is_allowed_origin("https://erdmko.dev:443"));
+        assert!(is_allowed_origin("https://chat.erdmko.dev"));
+        assert!(is_allowed_origin("https://chat.erdmko.dev:443"));
+        assert!(is_allowed_origin("http://chat.localhost:8080"));
         assert!(is_allowed_origin("https://localhost:8443"));
         assert!(is_allowed_origin("http://127.0.0.1:54321"));
         assert!(!is_allowed_origin("https://evil.example"));

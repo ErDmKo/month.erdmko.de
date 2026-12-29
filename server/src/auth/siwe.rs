@@ -214,30 +214,46 @@ fn strip_scheme_and_path(raw: &str) -> &str {
     without_scheme.split('/').next().unwrap_or("")
 }
 
-/// Check whether a SIWE domain matches the configured server domain or localhost in dev.
+fn matches_configured_domain(normalized: &str, raw: &str) -> bool {
+    let norm = strip_scheme_and_path(raw).to_ascii_lowercase();
+    !norm.is_empty() && (normalized == norm || normalized == format!("{norm}:443"))
+}
+
+/// Check whether a SIWE domain matches the configured apex/chat server domains or localhost in dev.
 pub fn is_allowed_siwe_domain(domain: &str) -> bool {
     let normalized = domain.trim().to_ascii_lowercase();
     if let Ok(env_domain) = std::env::var("DOMAIN") {
-        let env_norm = strip_scheme_and_path(&env_domain).to_ascii_lowercase();
-        if !env_norm.is_empty()
-            && (normalized == env_norm || normalized == format!("{env_norm}:443"))
-        {
+        if matches_configured_domain(&normalized, &env_domain) {
             return true;
         }
     }
     if let Some(compile_domain) = option_env!("DOMAIN") {
-        let compile_norm = strip_scheme_and_path(compile_domain).to_ascii_lowercase();
-        if !compile_norm.is_empty()
-            && (normalized == compile_norm || normalized == format!("{compile_norm}:443"))
-        {
+        if matches_configured_domain(&normalized, compile_domain) {
+            return true;
+        }
+    }
+    if let Ok(env_chat_domain) = std::env::var("CHAT_DOMAIN") {
+        if matches_configured_domain(&normalized, &env_chat_domain) {
+            return true;
+        }
+    }
+    if let Some(compile_chat_domain) = option_env!("CHAT_DOMAIN") {
+        if matches_configured_domain(&normalized, compile_chat_domain) {
             return true;
         }
     }
     matches!(
         normalized.as_str(),
-        "erdmko.dev" | "erdmko.dev:443" | "localhost" | "127.0.0.1"
+        "erdmko.dev"
+            | "erdmko.dev:443"
+            | "chat.erdmko.dev"
+            | "chat.erdmko.dev:443"
+            | "localhost"
+            | "chat.localhost"
+            | "127.0.0.1"
     ) || normalized.starts_with("127.0.0.1:")
         || normalized.starts_with("localhost:")
+        || normalized.starts_with("chat.localhost:")
 }
 
 /// Validate parsed SIWE fields (domain, version, chain ID, URI, nonce format, and timestamps).

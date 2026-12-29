@@ -1,6 +1,7 @@
 pub(crate) mod auth;
 mod base64;
 pub(crate) mod chat;
+pub(crate) mod domains;
 mod main_page;
 mod months;
 mod random;
@@ -10,6 +11,7 @@ mod utils;
 pub use self::auth::*;
 pub use self::base64::*;
 pub use self::chat::*;
+pub use self::domains::{apex_host_guard, chat_host_guard};
 pub use self::main_page::*;
 pub use self::months::*;
 pub use self::random::*;

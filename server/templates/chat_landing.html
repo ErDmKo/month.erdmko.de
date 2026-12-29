@@ -1,4 +1,4 @@
-{% extends "inner.html" %}
+{% extends "chat_base.html" %}
 {% block title %}WebRTC Voice &amp; Chat Rooms — Sign In &amp; Pay with ETH (No Phone or Cards){% endblock title %}
 {% block desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display }} across all rooms for {{ payment_amount_display }} on {{ payment_chain_name }}.{% endblock desc %}
 {% block robots %}{% if target_room %}noindex, follow{% else %}index, follow, max-image-preview:large{% endif %}{% endblock robots %}
@@ -6,8 +6,6 @@
 {% block twitter_title %}WebRTC Voice &amp; Chat Rooms — Sign In &amp; Pay with ETH (No Phone or Cards){% endblock twitter_title %}
 {% block og_desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display }} across all rooms for {{ payment_amount_display }} on {{ payment_chain_name }}.{% endblock og_desc %}
 {% block twitter_desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display }} across all rooms for {{ payment_amount_display }} on {{ payment_chain_name }}.{% endblock twitter_desc %}
-{% block analytics_preconnect %}{% endblock analytics_preconnect %}
-{% block analytics %}{% endblock analytics %}
 {% block head %}
 <script async src="/static/js/{{ bundle_name | default(value="chat") }}-bundle.js?v={{ asset_version | default(value="1") }}"></script>
 <script type="application/ld+json">
@@ -17,7 +15,7 @@
     {
       "@type": "WebApplication",
       "name": "WebRTC Voice & Text Chat Rooms",
-      "url": "{{ site_url | default(value="https://erdmko.dev") | safe }}/chat",
+      "url": "{{ site_url | safe }}/",
       "applicationCategory": "CommunicationApplication",
       "operatingSystem": "Any",
       "description": "Browser voice and text chat rooms with WebRTC Opus calls, binary Protobuf WebSocket messaging, and chunked file sharing. No phone number, email, bank card, or app download required — Sign-In with Ethereum (SIWE) authentication and paid on-chain ETH access.",
@@ -50,7 +48,7 @@
           "name": "How do I invite people to a room?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Share any room URL such as /chat/my-team. Members who already have active paid access open the room directly; visitors without an active paid session are redirected to /chat?room=my-team to sign in with their Ethereum wallet and unlock access before entering the room."
+            "text": "Share any room URL such as /public/my-team. Members who already have active paid access open the room directly; visitors without an active paid session are redirected to /?room=my-team to sign in with their Ethereum wallet and unlock access before entering the room."
           }
         },
         {
@@ -66,7 +64,7 @@
           "name": "Are chat rooms indexed by search engines or made private by noindex?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Only the /chat overview page is publicly crawlable and listed in the sitemap. All /chat/{room} routes require an active paid session, redirect unauthenticated requests to onboarding, and emit a noindex robots directive. The noindex directive only tells compliant search crawlers not to list a URL in search results; it is not a privacy or room-access guarantee. Room access is enforced by server-side session and payment verification."
+            "text": "Only the chat home page is publicly crawlable and listed in the sitemap. All /public/{room} and /private/{room} routes require an active paid session, redirect unauthenticated requests to onboarding, and emit a noindex robots directive. The noindex directive only tells compliant search crawlers not to list a URL in search results; it is not a privacy or room-access guarantee. Room access is enforced by server-side session and payment verification."
           }
         }
       ]
@@ -75,7 +73,7 @@
 }
 </script>
 {% endblock head %}
-{% block inner_content %}
+{% block chat_content %}
 <section class="{{ css["chat-page"] }}">
     <div class="{{ css.chat }}">
         <ul class="{{ css.chat__badges }}" aria-label="Highlights">
@@ -111,7 +109,7 @@
                     <strong>Paid wallet access required to join #{{ target_room }} ({{ payment_amount_display }} on {{ payment_chain_name }} for {{ payment_access_duration_display }}) — connect your Ethereum wallet below to sign in free (SIWE) and continue.</strong>
                 </div>
                 {% endif %}
-                <form action="/chat" method="get" class="{{ css.chat__form }}">
+                <form action="/" method="get" class="{{ css.chat__form }}">
                     <label class="{{ css.chat__label }}" for="room-slug-input">
                         <strong>Create or join a room by name</strong>
                         <input
@@ -166,12 +164,12 @@
         </div>
 
         <h2>Featured Chat Rooms</h2>
-        <p class="{{ css.chat__meta }}">Shared rooms included with active wallet access — or type any custom <code>/chat/{room}</code> slug to spin up a dedicated room for your team or friends:</p>
+        <p class="{{ css.chat__meta }}">Shared rooms included with active wallet access — or type any custom <code>/public/{room}</code> slug to spin up a dedicated room for your team or friends:</p>
         <div class="{{ css.chat__grid }}">
             {% for room in featured_rooms %}
             <div class="{{ css.chat__message }}">
                 <div class="{{ css["chat__message-head"] }}">
-                    <a href="/chat/{{ room.slug }}">#{{ room.slug }}</a> — {{ room.title }}
+                    <a href="/public/{{ room.slug }}">#{{ room.slug }}</a> — {{ room.title }}
                 </div>
                 <p class="{{ css["chat__card-body"] }}">{{ room.description }}</p>
             </div>
@@ -180,7 +178,7 @@
 
         <h2>Built for Fast Calls &amp; File Sharing</h2>
         <ul>
-            <li><strong>Shareable Room URLs:</strong> Every path under <code>/chat/{room}</code> is an independent voice and text room you can bookmark or send to teammates.</li>
+            <li><strong>Shareable Room URLs:</strong> Every path under <code>/public/{room}</code> is an independent voice and text room you can bookmark or send to teammates.</li>
             <li><strong>Low-Latency WebRTC Opus Voice:</strong> Clear browser voice channels backed by a lightweight Rust &amp; GStreamer media pipeline.</li>
             <li><strong>Chunked File Transfers:</strong> Stream messages and file attachments with live upload/download progress over binary Protobuf WebSockets.</li>
             <li><strong>Persistent Wallet Nicknames:</strong> Reserve one unique lowercase nickname tied to your Ethereum wallet across every room.</li>
@@ -193,7 +191,7 @@
         </div>
         <div class="{{ css.chat__message }}">
             <h3>How do I invite people to a room?</h3>
-            <p class="{{ css["chat__card-body"] }}">Share any room URL such as <code>/chat/my-team</code>. Members who already have active paid access open the room directly; visitors without an active paid session are redirected to <code>/chat?room=my-team</code> to sign in with their Ethereum wallet and unlock access before entering the room.</p>
+            <p class="{{ css["chat__card-body"] }}">Share any room URL such as <code>/public/my-team</code>. Members who already have active paid access open the room directly; visitors without an active paid session are redirected to <code>/?room=my-team</code> to sign in with their Ethereum wallet and unlock access before entering the room.</p>
         </div>
         <div class="{{ css.chat__message }}">
             <h3>Are messages and voice calls end-to-end encrypted?</h3>
@@ -201,8 +199,8 @@
         </div>
         <div class="{{ css.chat__message }}">
             <h3>Are chat rooms indexed by search engines or made private by <code>noindex</code>?</h3>
-            <p class="{{ css["chat__card-body"] }}">Only the <code>/chat</code> overview page is publicly crawlable and listed in the sitemap. All <code>/chat/{room}</code> routes require an active paid session, redirect unauthenticated requests to onboarding, and emit a <code>noindex</code> robots directive. The <code>noindex</code> directive only tells compliant search crawlers not to list a URL in search results; it is not a privacy or room-access guarantee. Room access is enforced by server-side session and payment verification.</p>
+            <p class="{{ css["chat__card-body"] }}">Only the chat home page is publicly crawlable and listed in the sitemap. All <code>/public/{room}</code> and <code>/private/{room}</code> routes require an active paid session, redirect unauthenticated requests to onboarding, and emit a <code>noindex</code> robots directive. The <code>noindex</code> directive only tells compliant search crawlers not to list a URL in search results; it is not a privacy or room-access guarantee. Room access is enforced by server-side session and payment verification.</p>
         </div>
     </div>
 </section>
-{% endblock inner_content %}
+{% endblock chat_content %}

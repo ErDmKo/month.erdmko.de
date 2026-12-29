@@ -88,7 +88,44 @@ async fn render_chat_forbidden(req: HttpRequest) -> Result<HttpResponse> {
     utils::render_with_status(req, StatusCode::FORBIDDEN, "chat_forbidden.html", &ctx).await
 }
 
+fn redirect_with_query(origin: &str, path: &str, query: &str) -> HttpResponse {
+    let location = if query.is_empty() {
+        format!("{origin}{path}")
+    } else {
+        format!("{origin}{path}?{query}")
+    };
+    HttpResponse::MovedPermanently()
+        .insert_header((header::LOCATION, location))
+        .finish()
+}
+
 #[get("/chat")]
+pub async fn legacy_chat_landing_redirect_handler(req: HttpRequest) -> HttpResponse {
+    let origin = super::domains::chat_redirect_origin_for_req(&req);
+    redirect_with_query(&origin, "/", req.query_string())
+}
+
+#[get("/chat/private/{room_id}")]
+pub async fn legacy_chat_private_room_redirect_handler(
+    req: HttpRequest,
+    room_id: web::Path<String>,
+) -> HttpResponse {
+    let origin = super::domains::chat_redirect_origin_for_req(&req);
+    let room = room_id.into_inner();
+    redirect_with_query(&origin, &format!("/private/{room}"), req.query_string())
+}
+
+#[get("/chat/{room_id}")]
+pub async fn legacy_chat_room_redirect_handler(
+    req: HttpRequest,
+    room_id: web::Path<String>,
+) -> HttpResponse {
+    let origin = super::domains::chat_redirect_origin_for_req(&req);
+    let room = room_id.into_inner();
+    redirect_with_query(&origin, &format!("/public/{room}"), req.query_string())
+}
+
+#[get("/")]
 pub async fn chat_landing_page_handler(
     req: HttpRequest,
     query: web::Query<ChatLandingQuery>,
@@ -101,7 +138,7 @@ pub async fn chat_landing_page_handler(
         .unwrap_or_default();
     if !target_room.is_empty() && resolve_active_paid_wallet(&req).is_some() {
         return Ok(HttpResponse::SeeOther()
-            .insert_header((header::LOCATION, format!("/chat/{target_room}")))
+            .insert_header((header::LOCATION, format!("/public/{target_room}")))
             .finish());
     }
     let config = crate::pages::auth::resolve_payment_config(payment_cfg);
@@ -123,7 +160,7 @@ pub async fn chat_landing_page_handler(
     utils::render(req, "chat_landing.html", &ctx).await
 }
 
-#[get("/chat/private/{room_id}")]
+#[get("/private/{room_id}")]
 pub async fn chat_private_room_page_handler(
     req: HttpRequest,
     room_id: web::Path<String>,
@@ -131,7 +168,7 @@ pub async fn chat_private_room_page_handler(
     let room = room_id.into_inner();
     let Some(wallet) = resolve_active_paid_wallet(&req) else {
         return Ok(HttpResponse::SeeOther()
-            .insert_header((header::LOCATION, "/chat"))
+            .insert_header((header::LOCATION, "/"))
             .finish());
     };
     let app_ctx = req
@@ -174,7 +211,7 @@ pub async fn chat_private_room_page_handler(
     utils::render(req, "chat.html", &ctx).await
 }
 
-#[get("/chat/{room_id}")]
+#[get("/public/{room_id}")]
 pub async fn chat_room_page_handler(
     req: HttpRequest,
     room_id: web::Path<String>,
@@ -183,9 +220,9 @@ pub async fn chat_room_page_handler(
     let Some(wallet) = resolve_active_paid_wallet(&req) else {
         let slug = sanitize_room_slug(&room);
         let location = if slug.is_empty() {
-            "/chat".to_string()
+            "/".to_string()
         } else {
-            format!("/chat?room={slug}")
+            format!("/?room={slug}")
         };
         return Ok(HttpResponse::SeeOther()
             .insert_header((header::LOCATION, location))

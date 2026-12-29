@@ -27,6 +27,7 @@ rust_binary(
     rustc_env = {
         "BAZEL_STATIC": "server",
         "DOMAIN": "erdmko.dev",
+        "CHAT_DOMAIN": "chat.erdmko.dev",
         "API_TOKEN": api_token,
     },
     rustc_env_files = ["version.env"],
