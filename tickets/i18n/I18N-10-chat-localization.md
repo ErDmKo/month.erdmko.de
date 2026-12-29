@@ -12,6 +12,7 @@ weight: 10
 
 ## Depends on
 
+- [I18N-05](I18N-05-generated-i18n-contract.md) for the Bazel-generated Server↔Client translation key contract.
 - [DEPLOY-10](../deployment/DEPLOY-10-accurate-chat-product-copy.md) for accurate paid-wallet, transport-encryption, and crawler-indexing disclosures.
 - [AUTH-80](../auth/AUTH-80-payment-network-consistency.md) for server-configured network, ETH amount, and access duration values interpolated into localized copy.
 
