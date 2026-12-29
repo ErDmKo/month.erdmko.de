@@ -10,7 +10,7 @@ All open work across the repository is grouped into four sequential queues order
 | --- | --- | --- | --- | --- |
 | 1 | [DEPLOY-40](deployment/DEPLOY-40-bind-http-port-to-loopback.md) | P1 | Bind application HTTP port `8080` to loopback only (`127.0.0.1`) | Planned |
 | 2 | [DEPLOY-50](deployment/DEPLOY-50-remove-unauthenticated-ws-echo.md) | P1 | Remove legacy unauthenticated echo WebSocket (`GET /ws`) and dead client module | Planned |
-| 3 | [DEPLOY-60](deployment/DEPLOY-60-chat-subdomain-routing.md) | P1 | Serve Chat as a standalone sub-product subdomain (`chat.erdmko.dev`) with reusable host routing | Planned |
+| 3 | [DEPLOY-60](deployment/DEPLOY-60-chat-subdomain-routing.md) | P1 | Serve Chat as a standalone sub-product subdomain (`chat.erdmko.dev`) with reusable host routing | Completed |
 | 4 | [AUTH-100](auth/AUTH-100-one-time-five-year-access-payment.md) | P1 | Backend-only payment config & one-time 5-year access pass | Completed |
 | 5 | [CALL-81](calls/CALL-81-ws-auto-reconnect.md) | P1 | Bounded exponential-backoff WebSocket auto-reconnect on `/chat` and rooms | Planned |
 | 6 | [CALL-82](calls/CALL-82-wallet-address-and-qr-calling.md) | P1 | Own `0x...` address copy UX, `ethereum:` QR display & QR-code call scanning | Planned |

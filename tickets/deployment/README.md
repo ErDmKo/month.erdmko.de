@@ -29,7 +29,7 @@ Follow-up operational work identified during the 2026-11-29 production log audit
 
 1. [DEPLOY-40](DEPLOY-40-bind-http-port-to-loopback.md): bind container HTTP port `8080` to host loopback (`127.0.0.1:8080:8080`) and align `nginx` upstream — **Planned**
 2. [DEPLOY-50](DEPLOY-50-remove-unauthenticated-ws-echo.md): remove legacy unauthenticated echo WebSocket (`GET /ws`) and unused `tennis/server.ts` — **Planned**
-3. [DEPLOY-60](DEPLOY-60-chat-subdomain-routing.md): serve Chat as a standalone sub-product subdomain (`chat.erdmko.dev`) with host-based routing, TLS/Nginx vhost, host-only SIWE cookies, and apex `301` redirects — **Planned**
+3. [DEPLOY-60](DEPLOY-60-chat-subdomain-routing.md): serve Chat as a standalone sub-product subdomain (`chat.erdmko.dev`) with host-based routing, TLS/Nginx vhost, host-only SIWE cookies, and apex `301` redirects — **Completed**
 
 [PERF-10](../performance/PERF-10-static-asset-compression.md) tracks the separate static compression improvement.
 It is not a prerequisite for the paid-auth release.

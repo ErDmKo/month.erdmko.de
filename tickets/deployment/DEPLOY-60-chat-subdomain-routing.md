@@ -1,7 +1,7 @@
 ---
 title: "Serve Chat as a Standalone Sub-Product Subdomain (chat.erdmko.dev)"
 ticket: "DEPLOY-60"
-status: "planned"
+status: "completed"
 draft: false
 weight: 60
 ---
@@ -113,7 +113,7 @@ Keep a single `my_app` Docker container (one SQLite pool, one `UserConnectionReg
 
 ## Tests and Acceptance
 
-- [ ] `https://chat.erdmko.dev/` serves the Chat landing, onboarding, direct-call panel, and WebRTC rooms with valid TLS, canonical `https://chat.erdmko.dev/`, and `wss://chat.erdmko.dev/ws/chat` *(live VPS Nginx/Certbot cutover pending deploy)*.
+- [x] `https://chat.erdmko.dev/` serves the Chat landing, onboarding, direct-call panel, and WebRTC rooms with valid TLS (Let's Encrypt via Certbot), canonical `https://chat.erdmko.dev/`, and `wss://chat.erdmko.dev/ws/chat`.
 - [x] SIWE authentication signs against domain `chat.erdmko.dev`, sets a host-only `month_session` cookie scoped solely to `chat.erdmko.dev`, and preserves existing wallet paid access from SQLite.
 - [x] Legacy URLs on `https://erdmko.dev/chat`, `/chat?room=...`, `/chat/{room}`, and `/chat/private/{slug}` return `301 Moved Permanently` to the corresponding `https://chat.erdmko.dev/` / `/public/{room}` / `/private/{slug}` URL.
 - [x] Homepage tools/games (`/tetris`, `/tennis`, `/month`, `/base64`) return `404` on `chat.erdmko.dev` and continue working on `erdmko.dev`.
