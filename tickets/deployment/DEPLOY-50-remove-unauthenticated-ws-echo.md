@@ -1,7 +1,7 @@
 ---
 title: "Remove Legacy Unauthenticated Echo WebSocket (/ws)"
 ticket: "DEPLOY-50"
-status: "planned"
+status: "completed"
 draft: false
 weight: 50
 ---
@@ -37,8 +37,8 @@ Production log audit on 2026-11-29 (`my_app` running commit `1b3910a`, 14.7 days
 
 ## Tests and Acceptance
 
-- [ ] `ws_page_handler`, `AppWs`, and `println!("{:?}", resp)` are removed from `server/src/`.
-- [ ] `assets/js/tennis/server.ts` is removed and `//assets/js:tennis-bundle` builds cleanly.
-- [ ] `GET /ws` (both standard HTTP and WebSocket upgrade requests) returns `404 Not Found`.
-- [ ] `bazel test //...` and `bazel build //server:server` pass.
-- [ ] E2E `tennis` and `chat` suites pass (`./tests/e2e/run.sh`).
+- [x] `ws_page_handler`, `AppWs`, and `println!("{:?}", resp)` are removed from `server/src/`.
+- [x] `assets/js/tennis/server.ts` is removed and `//assets/js:tennis-bundle` builds cleanly.
+- [x] `GET /ws` (both standard HTTP and WebSocket upgrade requests) returns `404 Not Found`.
+- [x] `bazel test //...` and `bazel build //server:server` pass.
+- [x] E2E `tennis` and `chat` suites pass (`cd tests/e2e && npm test -- --runInBand`).

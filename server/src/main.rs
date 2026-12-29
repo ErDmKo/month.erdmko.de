@@ -182,7 +182,6 @@ async fn main() -> std::io::Result<()> {
                     .service(pages::post_image_upload_handler)
                     .service(pages::tetris_page_handler)
                     .service(pages::tennis_page_handler)
-                    .service(pages::ws_page_handler)
                     .service(pages::legacy_chat_landing_redirect_handler)
                     .service(pages::legacy_chat_private_room_redirect_handler)
                     .service(pages::legacy_chat_room_redirect_handler)
