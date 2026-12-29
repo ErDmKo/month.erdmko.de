@@ -30,16 +30,23 @@ import {
 import {
     CHAT_UI_CALL_INITIATE,
     CHAT_UI_CALL_TARGET_WALLET,
+    CHAT_UI_VOICE_LEAVE,
 } from './chat-ui/events';
 import type { ChatUiEvent, ChatUiObs } from './chat-ui/events';
-import { initChatOnboarding } from './chat-ui/onboarding';
+import {
+    buildPrivateRoomCallUrl,
+    initChatOnboarding,
+    navigateToUrl,
+} from './chat-ui/onboarding';
 import { initMessages } from './messages/init';
 import type { MsgsObs } from './messages/handler';
 import { initAttachments } from './attachments/init';
 import { initVoice } from './voice/index';
 import {
+    CALL_ACCEPTED_ROOM_SLUG,
     CALL_CTX_EVENTS,
     CALL_ERROR_MESSAGE,
+    CALL_EVENT_ACCEPTED,
     CALL_EVENT_ERROR,
     CALL_EVENT_TYPE,
     initCalls,
@@ -92,7 +99,7 @@ const reportRootInitError = (ctx: Window, err: unknown): void => {
     ]);
 };
 
-const initTemplate = (ctx: Window, root: Element) => {
+export const initChatRoom = (ctx: Window, root: Element): void => {
     const incoming: ObserverState<ServerFramePayload> = [];
     const outgoing = observer<ClientFramePayload>();
     const socket: ChatSocket = [outgoing, incoming];
@@ -122,10 +129,9 @@ const initTemplate = (ctx: Window, root: Element) => {
                             calls = mounted;
                             mounted[CALL_CTX_EVENTS](
                                 bindArg((callEvent: CallEvent) => {
-                                    if (
-                                        callEvent[CALL_EVENT_TYPE] ===
-                                        CALL_EVENT_ERROR
-                                    ) {
+                                    const eventType =
+                                        callEvent[CALL_EVENT_TYPE];
+                                    if (eventType === CALL_EVENT_ERROR) {
                                         chatUiObs(
                                             bindArg(
                                                 [
@@ -135,6 +141,23 @@ const initTemplate = (ctx: Window, root: Element) => {
                                                     ],
                                                 ] as const,
                                                 trigger
+                                            )
+                                        );
+                                        return;
+                                    }
+                                    if (eventType === CALL_EVENT_ACCEPTED) {
+                                        chatUiObs(
+                                            bindArg(
+                                                [CHAT_UI_VOICE_LEAVE] as const,
+                                                trigger
+                                            )
+                                        );
+                                        navigateToUrl(
+                                            ctx,
+                                            buildPrivateRoomCallUrl(
+                                                callEvent[
+                                                    CALL_ACCEPTED_ROOM_SLUG
+                                                ]
                                             )
                                         );
                                     }
@@ -181,5 +204,5 @@ export const initChatEffect = once((ctx: Window): void => {
     const onboardingTags = ctx.document.querySelectorAll('.js-chat-onboarding');
     ctx.Array.from(onboardingTags).forEach((el) => initChatOnboarding(ctx, el));
     const tags = ctx.document.querySelectorAll('.js-chat');
-    ctx.Array.from(tags).forEach((el) => initTemplate(ctx, el));
+    ctx.Array.from(tags).forEach((el) => initChatRoom(ctx, el));
 });

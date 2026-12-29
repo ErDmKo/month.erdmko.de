@@ -51,7 +51,11 @@ import {
     MAX_NICKNAME_LEN,
     tryAutoJoin,
 } from './join-form-handler';
-import { GLOBAL_NICKNAME_KEY, navigateToUrl } from './onboarding';
+import {
+    AUTO_VOICE_QUERY_PARAM,
+    GLOBAL_NICKNAME_KEY,
+    navigateToUrl,
+} from './onboarding';
 import type { ServerFramePayload } from '@month/gen/chat';
 import {
     TELEMETRY_KIND_WS,
@@ -109,12 +113,25 @@ import {
     CHAT_UI_JOINED,
     CHAT_UI_AUTH_VERIFIED,
     CHAT_UI_TELEMETRY,
+    CHAT_UI_VOICE_JOIN,
     CHAT_UI_EVENT_TYPE,
     CHAT_UI_ERROR_MESSAGE,
 } from './events';
 import type { ChatUiEvent, ChatUiObs } from './events';
 
 export { WS_PING_INTERVAL_MS };
+
+export const consumeAutoVoiceParam = (ctx: Window): boolean => {
+    const search = ctx.location.search;
+    if (!search) return false;
+    const params = new ctx.URLSearchParams(search);
+    if (params.get(AUTO_VOICE_QUERY_PARAM) !== '1') return false;
+    params.delete(AUTO_VOICE_QUERY_PARAM);
+    const remaining = params.toString();
+    const cleanUrl = `${ctx.location.pathname}${remaining ? `?${remaining}` : ''}${ctx.location.hash}`;
+    ctx.history.replaceState(null, '', cleanUrl);
+    return true;
+};
 
 // ── initChatUi ────────────────────────────────────────────────────────────────
 
@@ -125,6 +142,7 @@ export const initChatUi =
         const roomId = htmlRoot.dataset['roomId'] || 'general';
         const nicknameKey = `chat-nickname-${roomId}`;
         const chatUiObs = observer<ChatUiEvent>();
+        let pendingAutoVoice = consumeAutoVoiceParam(ctx);
 
         const outgoing = socket[CHAT_SOCKET_OUTGOING];
         const incoming = socket[CHAT_SOCKET_INCOMING];
@@ -309,6 +327,10 @@ export const initChatUi =
                         trigger
                     )
                 );
+                if (pendingAutoVoice) {
+                    pendingAutoVoice = false;
+                    chatUiObs(bindArg([CHAT_UI_VOICE_JOIN] as const, trigger));
+                }
             }
         }, incoming);
 

@@ -47,7 +47,7 @@ See the [localization backlog](i18n/README.md) for scope and SEO/metadata accept
 | [CALL-40](calls/CALL-40-call-signaling-protobuf-contract.md) | P1 | Call signaling Protobuf contract (`contracts/chat/chat.proto`) & codegen | Completed |
 | [CALL-50](calls/CALL-50-server-call-state-machine.md) | P1 | Server call state machine (`CallRegistry`) | Completed |
 | [CALL-60](calls/CALL-60-browser-call-client-and-ui.md) | P1 | Persistent `/ws/chat` on `/chat` + outgoing & incoming call UI | Completed |
-| [CALL-70](calls/CALL-70-seamless-room-entry-and-auto-voice.md) | P1 | Seamless 1-on-1 room entry, auto-join voice & autoplay fallback | Planned |
+| [CALL-70](calls/CALL-70-seamless-room-entry-and-auto-voice.md) | P1 | Seamless 1-on-1 room entry, auto-join voice & autoplay fallback | Completed |
 | [CALL-80](calls/CALL-80-e2e-direct-call-verification.md) | P2 | Two-browser E2E tests for 1-on-1 calls, room-less WS & direct-room ACL | Planned |
 | [CALL-90](calls/CALL-90-multi-room-multiplexed-voice.md) | P2 | Multi-room multiplexed GStreamer voice engine (1 stream per user) & per-room mute | Planned |
 

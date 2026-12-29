@@ -15,6 +15,7 @@ export const CHAT_UI_VOICE_LEAVE = 6 as const;
 export const CHAT_UI_AUTH_VERIFIED = 7 as const;
 export const CHAT_UI_TELEMETRY = 8 as const;
 export const CHAT_UI_CALL_INITIATE = 9 as const;
+export const CHAT_UI_VOICE_ENABLE_AUDIO = 10 as const;
 
 // ── Field indices ─────────────────────────────────────────────────────────────
 
@@ -54,7 +55,8 @@ export type ChatUiEvent =
           [CHAT_UI_EVENT_TYPE]:
               | typeof CHAT_UI_VOICE_JOIN
               | typeof CHAT_UI_VOICE_MUTE
-              | typeof CHAT_UI_VOICE_LEAVE;
+              | typeof CHAT_UI_VOICE_LEAVE
+              | typeof CHAT_UI_VOICE_ENABLE_AUDIO;
       }>
     | ReadonlyTupleOf<{
           [CHAT_UI_EVENT_TYPE]: typeof CHAT_UI_ERROR;

@@ -28,6 +28,7 @@ import {
     CLIENT_FRAME_PAYLOAD_VALUE,
     CLIENT_FRAME_PAYLOAD_VARIANT,
     CLIENT_FRAME_PING,
+    CLIENT_FRAME_VOICE_LEAVE,
     decodeClientFrame,
     encodeAuthSession,
     encodeServerFrame,
@@ -36,6 +37,7 @@ import {
     SERVER_FRAME_CALL_INCOMING,
     SERVER_FRAME_CALL_RINGING,
     SERVER_FRAME_ERROR,
+    SERVER_FRAME_JOINED,
 } from '@month/gen/chat';
 import type { ClientFramePayload, ServerFramePayload } from '@month/gen/chat';
 import { createTestWindow } from '../../test-window';
@@ -54,6 +56,7 @@ import {
 } from '../protocol/connection';
 import type { ChatConnEvent } from '../protocol/connection';
 import { initChatOnboarding } from '../chat-ui/onboarding';
+import { initChatRoom } from '../index';
 import { chatMessageTemplate } from '../messages/template';
 import {
     acceptCall,
@@ -648,4 +651,104 @@ test('chatMessageTemplate renders quick Call button only on messages from other 
     assert.equal(callButtons.length, 1);
     assert.equal(callButtons[0].getAttribute('data-call-wallet'), BOB_WALLET);
     assert.equal(callButtons[0].textContent, 'Позвонить');
+});
+
+test('initChatRoom leaves active voice and navigates to private room on ServerCallAccepted', async () => {
+    const { FakeWs, instances } = makeMockWsHarness();
+    let pcCreated = false;
+    let pcClosed = false;
+
+    class FakePeerConnection {
+        iceConnectionState = 'new';
+        constructor() {
+            pcCreated = true;
+        }
+        addTrack() {}
+        addEventListener() {}
+        createOffer() {
+            return Promise.resolve({ type: 'offer', sdp: 'v=0\r\n' });
+        }
+        setLocalDescription() {
+            return Promise.resolve();
+        }
+        close() {
+            pcClosed = true;
+        }
+    }
+
+    const fakeTrack = { enabled: true, stop: () => {} };
+    const fakeStream = {
+        getAudioTracks: () => [fakeTrack],
+        getTracks: () => [fakeTrack],
+    } as unknown as MediaStream;
+
+    const navigated: string[] = [];
+    const ctx = createTestWindow({
+        url: 'https://erdmko.dev/chat/general',
+        overrides: {
+            WebSocket: FakeWs,
+            RTCPeerConnection: FakePeerConnection,
+            setInterval: () => 1,
+            clearInterval: () => {},
+        },
+    });
+    (ctx.navigator as unknown as Record<string, unknown>)['mediaDevices'] = {
+        getUserMedia: () => Promise.resolve(fakeStream),
+    };
+    const authBytes = encodeAuthSession(
+        ctx,
+        ALICE_WALLET,
+        'alice',
+        1_795_592_000,
+        true,
+        [1, ALICE_WALLET, '1000000000000000', 2_592_000]
+    );
+    (ctx as unknown as Record<string, unknown>)['fetch'] = async () => ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => authBytes.slice().buffer,
+    });
+    ctx.location.assign = (url: string) => {
+        navigated.push(url);
+    };
+
+    const root = ctx.document.createElement('div');
+    root.dataset['roomId'] = 'general';
+    root.dataset['voiceEnableAudio'] = 'Enable Audio';
+    initChatRoom(ctx, root);
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(instances.length, 1);
+    instances[0].emitOpen();
+    await instances[0].emitServerFrame(ctx, [
+        SERVER_FRAME_JOINED,
+        ['join-1', ALICE_WALLET, 'alice', 'general', 7],
+    ]);
+
+    // Join voice in #general
+    const joinVoiceBtn = Array.from(root.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Join voice'
+    ) as HTMLButtonElement;
+    joinVoiceBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(pcCreated, true);
+    assert.equal(pcClosed, false);
+
+    // ServerCallAccepted arrives -> closes voice peer, sends VoiceLeave, navigates
+    await instances[0].emitServerFrame(ctx, [
+        SERVER_FRAME_CALL_ACCEPTED,
+        ['', 55, 'cafebabe', BOB_WALLET],
+    ]);
+
+    assert.equal(pcClosed, true);
+    const decoded = instances[0].sent
+        .map((bytes) => decodeClientFrame(ctx, bytes))
+        .filter((f): f is ClientFramePayload => f !== null);
+    assert.equal(
+        decoded.some(
+            (f) => f[CLIENT_FRAME_PAYLOAD_VARIANT] === CLIENT_FRAME_VOICE_LEAVE
+        ),
+        true
+    );
+    assert.deepEqual(navigated, ['/chat/private/cafebabe?autovoice=1']);
 });

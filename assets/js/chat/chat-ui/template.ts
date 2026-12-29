@@ -48,6 +48,7 @@ import {
     CHAT_UI_VOICE_JOIN,
     CHAT_UI_VOICE_MUTE,
     CHAT_UI_VOICE_LEAVE,
+    CHAT_UI_VOICE_ENABLE_AUDIO,
 } from './events';
 import type { ChatUiObs } from './events';
 import {
@@ -56,6 +57,7 @@ import {
     CHAT_UI_STATE_MESSAGE,
     CHAT_UI_STATE_STATUS,
     CHAT_UI_STATE_UPLOAD_VISIBLE,
+    CHAT_UI_STATE_VOICE_AUDIO_BLOCKED,
     CHAT_UI_STATE_VOICE_IN_CALL,
     CHAT_UI_STATE_VOICE_MUTED,
     CHAT_UI_STATE_VOICE_PARTICIPANTS,
@@ -91,10 +93,18 @@ export const chatUiTemplate = (
     outgoing: ObserverInstance<ClientFramePayload>,
     chatUiObs: ChatUiObs,
     attachFile: () => void,
-    state: ChatUiState
+    state: ChatUiState,
+    enableAudioLabel: string = ''
 ) => {
     const chatHidden = mapSignal(not, state[CHAT_UI_STATE_IS_JOINED]);
     const voiceHidden = mapSignal(not, state[CHAT_UI_STATE_VOICE_IN_CALL]);
+    const enableAudioHidden = mapSignal(
+        ([inCall, blocked]: [boolean, boolean]) => !inCall || !blocked,
+        combineSignals(
+            state[CHAT_UI_STATE_VOICE_IN_CALL],
+            state[CHAT_UI_STATE_VOICE_AUDIO_BLOCKED]
+        )
+    );
     const counter = mapSignal(
         (message: string) => `${message.length}/${MAX_MESSAGE_LEN}`,
         state[CHAT_UI_STATE_MESSAGE]
@@ -197,6 +207,27 @@ export const chatUiTemplate = (
                                     ),
                                 ],
                                 ['Leave']
+                            ),
+                            genTagName(
+                                'button',
+                                [
+                                    genClass($chat__button),
+                                    genAttr('type', 'button'),
+                                    genProp('hidden', enableAudioHidden),
+                                    genOn(
+                                        'click',
+                                        bindArg(
+                                            bindArg(
+                                                [
+                                                    CHAT_UI_VOICE_ENABLE_AUDIO,
+                                                ] as const,
+                                                trigger
+                                            ),
+                                            chatUiObs
+                                        )
+                                    ),
+                                ],
+                                [enableAudioLabel]
                             ),
                             genTagName(
                                 'span',
@@ -335,12 +366,20 @@ export const mountChatUi = (
     chatUiObs: ChatUiObs,
     state: ChatUiState
 ): ChatUiRefs => {
+    const enableAudioLabel = root.dataset['voiceEnableAudio'] || '';
     cleanHtml(root);
     const attachFile = () => refs[CHAT_REF_FILE_INPUT].click();
     const refs = domCreatorRef(
         ctx,
         root,
-        chatUiTemplate(ctx, outgoing, chatUiObs, attachFile, state)
+        chatUiTemplate(
+            ctx,
+            outgoing,
+            chatUiObs,
+            attachFile,
+            state,
+            enableAudioLabel
+        )
     ) as unknown as ChatUiRefs;
     return refs;
 };

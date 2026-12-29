@@ -6,11 +6,15 @@
 
 import {
     bindArg,
+    isString,
+    objectStruct,
     observer,
     pipe,
     taskChain,
     taskMap,
+    trim,
     trigger,
+    validate,
 } from '../../utils';
 import type { ObserverInstance, ReadonlyTupleOf, Task } from '../../utils';
 
@@ -170,11 +174,30 @@ export const getVoiceUserMediaTask =
             .then(resolve, reject);
     };
 
+const ERROR_NAME = 0 as const;
+const namedErrorStruct = objectStruct(['name', isString, trim]);
+
+export const isAutoplayNotAllowedError = (err: unknown): boolean => {
+    const parsed = validate(err, namedErrorStruct);
+    return parsed !== undefined && parsed[ERROR_NAME] === 'NotAllowedError';
+};
+
+export const resumeVoiceRemoteAudioTask =
+    (audioEl: HTMLAudioElement): Task<void> =>
+    (resolve, reject) => {
+        const playPromise = audioEl.play();
+        if (playPromise) {
+            playPromise.then(resolve, reject);
+            return;
+        }
+        resolve();
+    };
+
 export const playVoiceRemoteAudioTask =
     (audioEl: HTMLAudioElement, stream: MediaStream): Task<void> =>
     (resolve, reject) => {
         audioEl.srcObject = stream;
-        audioEl.play().then(resolve, reject);
+        resumeVoiceRemoteAudioTask(audioEl)(resolve, reject);
     };
 
 export const closeVoicePeerConnection = (

@@ -1,5 +1,6 @@
 import { SIGNAL_SET } from '../../utils';
 import {
+    CHAT_UI_STATE_VOICE_AUDIO_BLOCKED,
     CHAT_UI_STATE_VOICE_IN_CALL,
     CHAT_UI_STATE_VOICE_STATUS,
     CHAT_UI_STATE_VOICE_MUTED,
@@ -20,6 +21,10 @@ export const setMuteLabel = (state: ChatUiState, muted: boolean): void => {
     state[CHAT_UI_STATE_VOICE_MUTED][SIGNAL_SET](muted);
 };
 
+export const setAudioBlocked = (state: ChatUiState, blocked: boolean): void => {
+    state[CHAT_UI_STATE_VOICE_AUDIO_BLOCKED][SIGNAL_SET](blocked);
+};
+
 export const renderParticipants = (
     state: ChatUiState,
     participants: readonly VoiceParticipant[]
@@ -31,6 +36,7 @@ export const resetVoiceCallUi = (state: ChatUiState): void => {
     setInCall(state, false);
     setStatus(state, '');
     setMuteLabel(state, false);
+    setAudioBlocked(state, false);
 };
 
 export const resetVoiceUi = (state: ChatUiState): void => {

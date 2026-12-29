@@ -60,13 +60,18 @@ import {
 } from '../protocol/connection';
 import type { ChatConnEvent } from '../protocol/connection';
 import {
+    CALL_ACCEPTED_ROOM_SLUG,
     CALL_COPY_OFFLINE,
+    CALL_CTX_EVENTS,
+    CALL_EVENT_ACCEPTED,
+    CALL_EVENT_TYPE,
     callFormTemplate,
     initCalls,
     readCallCopy,
     resetCallSession,
     setCallIdleError,
 } from '../calls';
+import type { CallEvent } from '../calls';
 import { emitChatTelemetry, wireIncomingTelemetry } from '../telemetry';
 import {
     $chat__meta,
@@ -131,6 +136,11 @@ export type OnboardingState = TupleOf<{
     [ONBOARDING_ROOM_SLUG]: Signal<string>;
     [ONBOARDING_TARGET_ROOM]: string;
 }>;
+
+export const AUTO_VOICE_QUERY_PARAM = 'autovoice';
+
+export const buildPrivateRoomCallUrl = (roomSlug: string): string =>
+    `/chat/private/${encodeURIComponent(roomSlug)}?${AUTO_VOICE_QUERY_PARAM}=1`;
 
 export const navigateToUrl = (ctx: Window, url: string): void => {
     ctx.location.assign(url);
@@ -629,6 +639,16 @@ export const initChatOnboarding = (
     const callOnlineSig = createStore(false);
     const callCopy = readCallCopy(htmlRoot);
     const calls = initCalls(ctx, socket, htmlRoot, callOnlineSig, callCopy);
+    calls[CALL_CTX_EVENTS](
+        bindArg((event: CallEvent) => {
+            if (event[CALL_EVENT_TYPE] === CALL_EVENT_ACCEPTED) {
+                navigateToUrl(
+                    ctx,
+                    buildPrivateRoomCallUrl(event[CALL_ACCEPTED_ROOM_SLUG])
+                );
+            }
+        }, on)
+    );
     domCreator(
         ctx,
         htmlRoot,

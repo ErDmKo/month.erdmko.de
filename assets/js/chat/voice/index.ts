@@ -1,5 +1,6 @@
 import {
     bindArg,
+    bindArgs,
     noop,
     on,
     pipe,
@@ -62,6 +63,7 @@ import {
     CHAT_UI_VOICE_JOIN,
     CHAT_UI_VOICE_MUTE,
     CHAT_UI_VOICE_LEAVE,
+    CHAT_UI_VOICE_ENABLE_AUDIO,
 } from '../chat-ui/events';
 import type { ChatUiObs, ChatUiEvent } from '../chat-ui/events';
 import {
@@ -70,7 +72,9 @@ import {
     applyVoiceAnswerTask,
     addVoiceIceCandidateTask,
     getVoiceUserMediaTask,
+    isAutoplayNotAllowedError,
     playVoiceRemoteAudioTask,
+    resumeVoiceRemoteAudioTask,
     closeVoicePeerConnection,
     setVoiceMuted,
     voicePeerConnection,
@@ -85,6 +89,7 @@ import {
 } from './peer';
 import type { VoicePeer, VoicePeerEvent } from './peer';
 import {
+    setAudioBlocked,
     setInCall,
     setStatus,
     setMuteLabel,
@@ -187,6 +192,9 @@ export const initVoice =
                 peer ? voicePeerConnection(peer) : null,
                 localStream
             );
+            if (refs && refs[CHAT_REF_VOICE_REMOTE_AUDIO]) {
+                refs[CHAT_REF_VOICE_REMOTE_AUDIO].srcObject = null;
+            }
             peer = null;
             localStream = null;
             activeVoiceRoomId = 0;
@@ -195,6 +203,38 @@ export const initVoice =
                 if (clearParticipants) resetVoiceUi(uiState);
                 else resetVoiceCallUi(uiState);
             }
+        };
+
+        const handleAudioPlaySuccess = (
+            activePeer: VoicePeer,
+            targetState: ChatUiState
+        ): void => {
+            if (peer !== activePeer) return;
+            setAudioBlocked(targetState, false);
+        };
+
+        const handleAudioPlayError = (
+            activePeer: VoicePeer,
+            targetState: ChatUiState,
+            err: unknown
+        ): void => {
+            if (peer !== activePeer) return;
+            if (isAutoplayNotAllowedError(err)) {
+                setAudioBlocked(targetState, true);
+            }
+        };
+
+        const enableRemoteAudio = (): void => {
+            if (!refs || !uiState || !peer) return;
+            const activePeer = peer;
+            const targetState = uiState;
+            pipe(
+                resumeVoiceRemoteAudioTask(refs[CHAT_REF_VOICE_REMOTE_AUDIO]),
+                taskFork(
+                    bindArgs([activePeer, targetState], handleAudioPlaySuccess),
+                    bindArgs([activePeer, targetState], handleAudioPlayError)
+                )
+            );
         };
 
         // ── Peer event handling (ICE candidates, remote track, ICE state) ─────
@@ -219,13 +259,24 @@ export const initVoice =
                 return;
             }
             if (event[VOICE_PEER_EVENT_TYPE] === VOICE_PEER_REMOTE_TRACK) {
-                if (!refs) return;
+                if (!refs || !uiState || !peer) return;
+                const activePeer = peer;
+                const targetState = uiState;
                 pipe(
                     playVoiceRemoteAudioTask(
                         refs[CHAT_REF_VOICE_REMOTE_AUDIO],
                         event[VOICE_PEER_REMOTE_TRACK_STREAM]
                     ),
-                    taskFork(noop, noop)
+                    taskFork(
+                        bindArgs(
+                            [activePeer, targetState],
+                            handleAudioPlaySuccess
+                        ),
+                        bindArgs(
+                            [activePeer, targetState],
+                            handleAudioPlayError
+                        )
+                    )
                 );
                 return;
             }
@@ -461,6 +512,10 @@ export const initVoice =
                 }
                 if (event[CHAT_UI_EVENT_TYPE] === CHAT_UI_VOICE_LEAVE) {
                     leaveVoice(true);
+                    return;
+                }
+                if (event[CHAT_UI_EVENT_TYPE] === CHAT_UI_VOICE_ENABLE_AUDIO) {
+                    enableRemoteAudio();
                     return;
                 }
 

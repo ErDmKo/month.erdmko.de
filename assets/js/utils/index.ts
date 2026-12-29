@@ -21,9 +21,11 @@ declare global {
         atob: typeof atob;
         btoa: typeof btoa;
         fetch: typeof fetch;
+        readonly history: History;
         localStorage: Storage;
         readonly navigator: Navigator;
         location: Location;
+        URLSearchParams: typeof URLSearchParams;
         addEventListener(
             type: string,
             listener: EventListenerOrEventListenerObject,

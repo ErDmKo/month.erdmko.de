@@ -22,6 +22,8 @@ import {
     CLIENT_MESSAGE_BODY,
     CLIENT_MESSAGE_ROOM_ID,
     encodeAuthSession,
+    encodeServerFrame,
+    SERVER_FRAME_CALL_ACCEPTED,
     SERVER_FRAME_JOINED,
     SERVER_FRAME_ERROR,
 } from '@month/gen/chat';
@@ -33,6 +35,8 @@ import {
     CHAT_UI_FILE_SELECTED,
     CHAT_UI_INIT,
     CHAT_UI_INIT_STATE,
+    CHAT_UI_JOINED,
+    CHAT_UI_VOICE_ENABLE_AUDIO,
     CHAT_UI_VOICE_JOIN,
     CHAT_UI_VOICE_MUTE,
     CHAT_UI_VOICE_LEAVE,
@@ -50,6 +54,7 @@ import {
     CHAT_UI_STATE_ROOM_ID,
     CHAT_UI_STATE_STATUS,
     CHAT_UI_STATE_ERROR,
+    CHAT_UI_STATE_VOICE_AUDIO_BLOCKED,
     CHAT_UI_STATE_VOICE_IN_CALL,
     CHAT_UI_STATE_VOICE_MUTED,
     CHAT_UI_STATE_VOICE_PARTICIPANTS,
@@ -57,9 +62,10 @@ import {
 } from './state';
 import type { ChatUiState } from './state';
 import { CHAT_REF_FILE_INPUT, mountChatUi } from './template';
-import { initChatUi } from './init';
+import { consumeAutoVoiceParam, initChatUi } from './init';
 import { applySessionStatusToState, tryAutoJoin } from './join-form-handler';
 import {
+    buildPrivateRoomCallUrl,
     initChatOnboarding,
     ONBOARDING_CHAT_STATE,
     onboardingTemplate,
@@ -685,4 +691,174 @@ test('initChatOnboarding reacts to chainChanged, accountsChanged, and unauthenti
             'Wallet account changed — connect your wallet again to continue.'
         )
     );
+});
+
+test('consumeAutoVoiceParam strips autovoice=1 while preserving other params and hash', () => {
+    const ctx = createTestWindow({
+        url: 'https://erdmko.dev/chat/private/abc123?foo=bar&autovoice=1#top',
+    });
+
+    assert.equal(consumeAutoVoiceParam(ctx), true);
+    assert.equal(ctx.location.pathname, '/chat/private/abc123');
+    assert.equal(ctx.location.search, '?foo=bar');
+    assert.equal(ctx.location.hash, '#top');
+
+    const plainCtx = createTestWindow({
+        url: 'https://erdmko.dev/chat/private/abc123',
+    });
+    assert.equal(consumeAutoVoiceParam(plainCtx), false);
+    assert.equal(plainCtx.location.pathname, '/chat/private/abc123');
+    assert.equal(plainCtx.location.search, '');
+});
+
+test('initChatUi strips ?autovoice=1 and emits CHAT_UI_VOICE_JOIN once after SERVER_FRAME_JOINED', () => {
+    class StubWebSocket {
+        static OPEN = 1;
+        readyState = 0;
+        binaryType = 'blob';
+        onopen: (() => void) | null = null;
+        onclose: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onmessage: ((e: { data: Blob }) => void) | null = null;
+        send() {}
+        close() {}
+    }
+
+    const ctx = createTestWindow({
+        url: 'https://erdmko.dev/chat/private/deadbeef?autovoice=1',
+        overrides: {
+            WebSocket: StubWebSocket,
+        },
+    });
+    const root = ctx.document.createElement('div');
+    root.dataset['roomId'] = 'deadbeef';
+    const incoming: ((e: ServerFramePayload) => void)[] = [];
+    const outgoing = observer<ClientFramePayload>();
+    const events: ChatUiEvent[] = [];
+
+    initChatUi(ctx, root, [outgoing, incoming])(
+        (chatUiObs) => {
+            chatUiObs(bindArg((ev: ChatUiEvent) => events.push(ev), on));
+        },
+        (err) => {
+            throw err;
+        }
+    );
+
+    assert.equal(ctx.location.pathname, '/chat/private/deadbeef');
+    assert.equal(ctx.location.search, '');
+
+    // First SERVER_FRAME_JOINED triggers CHAT_UI_JOINED followed by CHAT_UI_VOICE_JOIN
+    trigger(
+        [SERVER_FRAME_JOINED, ['join-1', '0xaaa', 'alice', 'deadbeef', 42]],
+        incoming
+    );
+    const eventTypes = events.map((ev) => ev[CHAT_UI_EVENT_TYPE]);
+    assert.equal(eventTypes.includes(CHAT_UI_JOINED), true);
+    assert.equal(eventTypes.filter((t) => t === CHAT_UI_VOICE_JOIN).length, 1);
+
+    // Subsequent SERVER_FRAME_JOINED does not re-trigger auto-voice
+    trigger(
+        [SERVER_FRAME_JOINED, ['join-2', '0xaaa', 'alice', 'deadbeef', 42]],
+        incoming
+    );
+    assert.equal(
+        events.filter((ev) => ev[CHAT_UI_EVENT_TYPE] === CHAT_UI_VOICE_JOIN)
+            .length,
+        1
+    );
+});
+
+test('mountChatUi renders reactive Enable Audio fallback button and emits CHAT_UI_VOICE_ENABLE_AUDIO', () => {
+    const ctx = createTestWindow({
+        url: 'https://erdmko.dev/chat/private/deadbeef',
+    });
+    const root = ctx.document.createElement('div');
+    root.dataset['roomId'] = 'deadbeef';
+    root.dataset['voiceEnableAudio'] = 'Enable Audio';
+    const state = createChatUiState('alice', '0xaaa', true, 0, '', 'deadbeef');
+    const outgoing = observer<ClientFramePayload>();
+    const events = observer<ChatUiEvent>();
+    const received: ChatUiEvent[] = [];
+    events(bindArg((ev: ChatUiEvent) => received.push(ev), on));
+
+    mountChatUi(ctx, root, 'nickname', outgoing, events, state);
+    const enableBtn = findEl<HTMLButtonElement>(root, 'button', 'Enable Audio');
+
+    assert.equal(enableBtn.hidden, true);
+    state[CHAT_UI_STATE_VOICE_IN_CALL][SIGNAL_SET](true);
+    assert.equal(enableBtn.hidden, true);
+    state[CHAT_UI_STATE_VOICE_AUDIO_BLOCKED][SIGNAL_SET](true);
+    assert.equal(enableBtn.hidden, false);
+
+    enableBtn.click();
+    assert.equal(received.length, 1);
+    assert.equal(received[0][CHAT_UI_EVENT_TYPE], CHAT_UI_VOICE_ENABLE_AUDIO);
+
+    state[CHAT_UI_STATE_VOICE_AUDIO_BLOCKED][SIGNAL_SET](false);
+    assert.equal(enableBtn.hidden, true);
+});
+
+test('initChatOnboarding navigates to /chat/private/<slug>?autovoice=1 on ServerCallAccepted', async () => {
+    const sockets: FakeWs[] = [];
+    class FakeWs {
+        static OPEN = 1;
+        readyState = 1;
+        binaryType = 'blob';
+        onopen: (() => void) | null = null;
+        onclose: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onmessage: ((e: { data: Blob }) => void) | null = null;
+        constructor() {
+            sockets.push(this);
+        }
+        send() {}
+        close() {}
+    }
+
+    const navigated: string[] = [];
+    const ctx = createTestWindow({
+        url: 'https://erdmko.dev/chat',
+        overrides: {
+            WebSocket: FakeWs,
+        },
+    });
+    const protoBytes = encodeAuthSession(
+        ctx,
+        '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf',
+        'alice',
+        1_795_592_000,
+        true,
+        [
+            1,
+            '0x0000000000000000000000000000000000000001',
+            '0x38d7ea4c68000',
+            2_592_000,
+        ]
+    );
+    (ctx as unknown as Record<string, unknown>)['fetch'] = async () => ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => protoBytes.buffer,
+    });
+    ctx.location.assign = (url: string) => {
+        navigated.push(url);
+    };
+
+    const root = ctx.document.createElement('div');
+    initChatOnboarding(ctx, root);
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(sockets.length, 1);
+    const acceptedBytes = encodeServerFrame(ctx, [
+        SERVER_FRAME_CALL_ACCEPTED,
+        ['', 77, 'a1b2c3d4', '0x1111111111111111111111111111111111111111'],
+    ]);
+    sockets[0].onmessage?.({
+        data: new ctx.Blob([acceptedBytes.slice().buffer]),
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.deepEqual(navigated, [buildPrivateRoomCallUrl('a1b2c3d4')]);
+    assert.equal(navigated[0], '/chat/private/a1b2c3d4?autovoice=1');
 });

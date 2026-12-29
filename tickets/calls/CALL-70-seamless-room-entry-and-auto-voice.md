@@ -1,7 +1,7 @@
 ---
 title: "Seamless 1-on-1 Room Entry, Auto-Join Voice and Autoplay Fallback"
 ticket: "CALL-70"
-status: "planned"
+status: "completed"
 draft: false
 weight: 70
 ---
@@ -50,8 +50,8 @@ Support clean entry from both pages:
 
 ## Tests and Acceptance
 
-- [ ] Accepting a call from `/chat` navigates to `/chat/private/<slug>`, strips `?autovoice=1`, joins the room, and starts voice negotiation automatically.
-- [ ] Accepting a call from another room switches cleanly into the private room without leaving a dangling voice peer in the previous room.
-- [ ] If `audio.play()` rejects with `NotAllowedError`, the "Enable Audio" fallback button appears and resumes playback on click without dropping the WebRTC peer connection.
-- [ ] Private 1-on-1 room pages display the peer's nickname in the header rather than the raw random slug.
-- [ ] Unit tests and `bazel test //...` pass.
+- [x] Accepting a call from `/chat` navigates to `/chat/private/<slug>`, strips `?autovoice=1`, joins the room, and starts voice negotiation automatically.
+- [x] Accepting a call from another room switches cleanly into the private room without leaving a dangling voice peer in the previous room.
+- [x] If `audio.play()` rejects with `NotAllowedError`, the "Enable Audio" fallback button appears and resumes playback on click without dropping the WebRTC peer connection.
+- [x] Private 1-on-1 room pages display the peer's nickname in the header rather than the raw random slug.
+- [x] Unit tests and `bazel test //...` pass.

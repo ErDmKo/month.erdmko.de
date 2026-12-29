@@ -56,11 +56,16 @@ import {
     CHAT_UI_ERROR_MESSAGE,
     CHAT_UI_EVENT_TYPE,
     CHAT_UI_INIT,
+    CHAT_UI_VOICE_ENABLE_AUDIO,
+    CHAT_UI_VOICE_JOIN,
+    CHAT_UI_VOICE_LEAVE,
 } from '../chat-ui/events';
 import type { ChatUiEvent } from '../chat-ui/events';
+import { CHAT_REF_VOICE_REMOTE_AUDIO } from '../chat-ui/template';
 import type { ChatUiRefs } from '../chat-ui/template';
 import { formatVoiceErrorMessage, initVoice } from './index';
 import {
+    setAudioBlocked,
     setInCall,
     setStatus,
     setMuteLabel,
@@ -69,6 +74,7 @@ import {
     resetVoiceUi,
 } from './ui';
 import {
+    isAutoplayNotAllowedError,
     setVoiceMuted,
     closeVoicePeerConnection,
     createVoiceOfferTask,
@@ -77,6 +83,7 @@ import {
 } from './peer';
 import {
     createChatUiState,
+    CHAT_UI_STATE_VOICE_AUDIO_BLOCKED,
     CHAT_UI_STATE_VOICE_IN_CALL,
     CHAT_UI_STATE_VOICE_MUTED,
     CHAT_UI_STATE_VOICE_STATUS,
@@ -442,10 +449,133 @@ test('initVoice surfaces VOICE_ALREADY_JOINED cleanly, preserves participants, a
 
     // resetVoiceCallUi preserves participants while resetVoiceUi clears them
     setInCall(state, true);
+    setAudioBlocked(state, true);
     resetVoiceCallUi(state);
     assert.equal(state[CHAT_UI_STATE_VOICE_IN_CALL][SIGNAL_GET](), false);
+    assert.equal(state[CHAT_UI_STATE_VOICE_AUDIO_BLOCKED][SIGNAL_GET](), false);
     assert.equal(
         state[CHAT_UI_STATE_VOICE_PARTICIPANTS][SIGNAL_GET]().length,
         1
     );
+});
+
+test('isAutoplayNotAllowedError recognizes NotAllowedError only', () => {
+    const domErr = new Error('Autoplay blocked');
+    domErr.name = 'NotAllowedError';
+    assert.equal(isAutoplayNotAllowedError(domErr), true);
+    assert.equal(isAutoplayNotAllowedError({ name: 'NotAllowedError' }), true);
+    assert.equal(isAutoplayNotAllowedError(new Error('Other')), false);
+    assert.equal(isAutoplayNotAllowedError({ name: 'AbortError' }), false);
+    assert.equal(isAutoplayNotAllowedError(null), false);
+    assert.equal(isAutoplayNotAllowedError('NotAllowedError'), false);
+});
+
+test('initVoice surfaces Enable Audio on NotAllowedError and resumes without dropping peer', async () => {
+    let pcClosed = false;
+    const listeners = new Map<string, (e: unknown) => void>();
+    class FakeRTCPeerConnection {
+        iceConnectionState = 'new';
+        addTrack() {}
+        addEventListener(type: string, handler: (e: unknown) => void) {
+            listeners.set(type, handler);
+        }
+        createOffer() {
+            return Promise.resolve({ type: 'offer', sdp: 'v=0\r\n' });
+        }
+        setLocalDescription() {
+            return Promise.resolve();
+        }
+        close() {
+            pcClosed = true;
+        }
+    }
+
+    const fakeLocalTrack = { enabled: true, stop: () => {} };
+    const fakeLocalStream = {
+        getAudioTracks: () => [fakeLocalTrack],
+        getTracks: () => [fakeLocalTrack],
+    } as unknown as MediaStream;
+    const fakeRemoteStream = {} as unknown as MediaStream;
+
+    const voiceCtx = createTestWindow({
+        overrides: {
+            RTCPeerConnection: FakeRTCPeerConnection,
+        },
+    });
+    (voiceCtx.navigator as unknown as Record<string, unknown>)['mediaDevices'] =
+        {
+            getUserMedia: () => Promise.resolve(fakeLocalStream),
+        };
+
+    let playAttempts = 0;
+    const fakeAudio = {
+        srcObject: null as MediaStream | null,
+        play: () => {
+            playAttempts++;
+            if (playAttempts === 1) {
+                const err = new Error('Autoplay prevented');
+                err.name = 'NotAllowedError';
+                return Promise.reject(err);
+            }
+            return Promise.resolve();
+        },
+    } as unknown as HTMLAudioElement;
+
+    const incoming: ObserverState<ServerFramePayload> = [];
+    const outgoing = observer<ClientFramePayload>();
+    const chatUiObs = observer<ChatUiEvent>();
+
+    pipe(
+        initVoice(voiceCtx, [outgoing, incoming], chatUiObs),
+        taskFork(
+            () => {},
+            (err) => {
+                throw err;
+            }
+        )
+    );
+
+    const state = createChatUiState(
+        'alice',
+        '0xaaa',
+        true,
+        0,
+        '',
+        'private-room',
+        11
+    );
+    const refs = {
+        [CHAT_REF_VOICE_REMOTE_AUDIO]: fakeAudio,
+    } as unknown as ChatUiRefs;
+    chatUiObs(bindArg([CHAT_UI_INIT, refs, state] as const, trigger));
+
+    chatUiObs(bindArg([CHAT_UI_VOICE_JOIN] as const, trigger));
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(state[CHAT_UI_STATE_VOICE_IN_CALL][SIGNAL_GET](), true);
+    assert.equal(state[CHAT_UI_STATE_VOICE_AUDIO_BLOCKED][SIGNAL_GET](), false);
+
+    // Remote audio track arrives, but autoplay policy blocks play()
+    listeners.get('track')?.({ streams: [fakeRemoteStream] });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(fakeAudio.srcObject, fakeRemoteStream);
+    assert.equal(playAttempts, 1);
+    assert.equal(state[CHAT_UI_STATE_VOICE_AUDIO_BLOCKED][SIGNAL_GET](), true);
+    assert.equal(state[CHAT_UI_STATE_VOICE_IN_CALL][SIGNAL_GET](), true);
+    assert.equal(pcClosed, false);
+
+    // User clicks "Enable Audio" -> resumes playback without dropping peer
+    chatUiObs(bindArg([CHAT_UI_VOICE_ENABLE_AUDIO] as const, trigger));
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(playAttempts, 2);
+    assert.equal(state[CHAT_UI_STATE_VOICE_AUDIO_BLOCKED][SIGNAL_GET](), false);
+    assert.equal(state[CHAT_UI_STATE_VOICE_IN_CALL][SIGNAL_GET](), true);
+    assert.equal(pcClosed, false);
+
+    // Leaving voice clears remote srcObject and closes peer
+    chatUiObs(bindArg([CHAT_UI_VOICE_LEAVE] as const, trigger));
+    assert.equal(pcClosed, true);
+    assert.equal(fakeAudio.srcObject, null);
 });

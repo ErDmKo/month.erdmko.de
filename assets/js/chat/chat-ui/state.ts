@@ -21,6 +21,7 @@ export const CHAT_UI_STATE_AUTH_IN_FLIGHT = 15 as const;
 export const CHAT_UI_STATE_PENDING_TX_HASH = 16 as const;
 export const CHAT_UI_STATE_ROOM_SLUG = 17 as const;
 export const CHAT_UI_STATE_ROOM_ID = 18 as const;
+export const CHAT_UI_STATE_VOICE_AUDIO_BLOCKED = 19 as const;
 
 export type ChatUiState = TupleOf<{
     [CHAT_UI_STATE_IS_JOINED]: Signal<boolean>;
@@ -42,6 +43,7 @@ export type ChatUiState = TupleOf<{
     [CHAT_UI_STATE_PENDING_TX_HASH]: Signal<string>;
     [CHAT_UI_STATE_ROOM_SLUG]: Signal<string>;
     [CHAT_UI_STATE_ROOM_ID]: Signal<number>;
+    [CHAT_UI_STATE_VOICE_AUDIO_BLOCKED]: Signal<boolean>;
 }>;
 
 export const createChatUiState = (
@@ -72,4 +74,5 @@ export const createChatUiState = (
     createStore(pendingTxHash),
     createStore(roomSlug),
     createStore(roomId),
+    createStore(false),
 ];
