@@ -581,12 +581,10 @@ export const handleChainChanged = (
     const cfg = getActivePaymentConfig(ctx);
     if (!cfg) return;
     const expectedChainId = cfg[PAYMENT_CONFIG_CHAIN_ID];
-    const expectedChainName =
-        cfg[PAYMENT_CONFIG_CHAIN_NAME] || `Chain ${expectedChainId}`;
     const nextChainId = parseChainId(rawChainId);
     if (nextChainId !== 0 && nextChainId !== expectedChainId) {
         state[CHAT_UI_STATE_ERROR][SIGNAL_SET](
-            `Switch your wallet network to ${expectedChainName} (chain ID ${expectedChainId}) to continue.`
+            `Switch your wallet network to ${cfg[PAYMENT_CONFIG_CHAIN_NAME]} (chain ID ${expectedChainId}) to continue.`
         );
     } else if (nextChainId === expectedChainId) {
         state[CHAT_UI_STATE_ERROR][SIGNAL_SET]('');

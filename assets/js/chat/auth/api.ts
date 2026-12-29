@@ -1,10 +1,16 @@
 import {
     bindArg,
     bindArgs,
+    isNumber,
+    isString,
+    objectStruct,
     pipe,
     taskCatch,
     taskChain,
     taskMap,
+    trim,
+    tupleStruct,
+    validate,
 } from '@month/utils';
 import type { ReadonlyTupleOf, Task } from '@month/utils';
 import {
@@ -73,8 +79,8 @@ export type PaymentConfig = ReadonlyTupleOf<{
 
 const configByWindow = new WeakMap<object, PaymentConfig>();
 
-export const getActivePaymentConfig = (ctx?: Window): PaymentConfig | null =>
-    (ctx ? configByWindow.get(ctx) : undefined) ?? null;
+export const getActivePaymentConfig = (ctx: Window): PaymentConfig | null =>
+    configByWindow.get(ctx) ?? null;
 
 export const requirePaymentConfig = (ctx: Window): PaymentConfig => {
     const cfg = getActivePaymentConfig(ctx);
@@ -110,102 +116,55 @@ export type SessionStatus = ReadonlyTupleOf<{
 
 const PROTO_CONTENT_TYPE = 'application/x-protobuf';
 
-const isCompletePaymentConfig = (
-    chainId: number,
-    recipient: string,
-    minWeiHex: string,
-    durationSecs: number
-): boolean =>
-    chainId > 0 &&
-    recipient.length > 0 &&
-    minWeiHex.length > 0 &&
-    durationSecs > 0;
+const isPositiveNumber = (val: number): number | undefined =>
+    Number.isFinite(val) && val > 0 ? val : undefined;
+
+const parsePositiveInt = (val: string): number | undefined =>
+    isPositiveNumber(Number.parseInt(val, 10));
+
+const toLowerTrim = (val: string): string | undefined => {
+    const trimmed = trim(val);
+    return trimmed ? trimmed.toLowerCase() : undefined;
+};
+
+const paymentDomStruct = objectStruct(
+    ['paymentChainId', isString, parsePositiveInt],
+    ['paymentRecipient', isString, toLowerTrim],
+    ['paymentMinWeiHex', isString, toLowerTrim],
+    ['paymentDurationSecs', isString, parsePositiveInt],
+    ['paymentChainName', isString, trim],
+    ['paymentAmountDisplay', isString, trim],
+    ['paymentDurationDisplay', isString, trim]
+);
+
+const paymentProtoStruct = tupleStruct(
+    [AUTH_PAYMENT_CONFIG_CHAIN_ID, isNumber, isPositiveNumber],
+    [AUTH_PAYMENT_CONFIG_RECIPIENT_ADDRESS, isString, toLowerTrim],
+    [AUTH_PAYMENT_CONFIG_MIN_PAYMENT_WEI, isString, toLowerTrim],
+    [AUTH_PAYMENT_CONFIG_ACCESS_DURATION_SECS, isNumber, isPositiveNumber],
+    [AUTH_PAYMENT_CONFIG_CHAIN_NAME, isString, trim],
+    [AUTH_PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY, isString, trim],
+    [AUTH_PAYMENT_CONFIG_ACCESS_DURATION_DISPLAY, isString, trim]
+);
 
 export const readPaymentConfigFromDom = (
     ctx: Window,
     root: HTMLElement
 ): PaymentConfig | null => {
-    const ds = root.dataset;
-    const chainId = Number.parseInt((ds['paymentChainId'] || '').trim(), 10);
-    const recipient = (ds['paymentRecipient'] || '').trim().toLowerCase();
-    const minWeiHex = (ds['paymentMinWeiHex'] || '').trim().toLowerCase();
-    const durationSecs = Number.parseInt(
-        (ds['paymentDurationSecs'] || '').trim(),
-        10
-    );
-    const chainName = (ds['paymentChainName'] || '').trim();
-    const amountDisplay = (ds['paymentAmountDisplay'] || '').trim();
-    const durationDisplay = (ds['paymentDurationDisplay'] || '').trim();
-    if (
-        !Number.isFinite(chainId) ||
-        !Number.isFinite(durationSecs) ||
-        !isCompletePaymentConfig(chainId, recipient, minWeiHex, durationSecs)
-    ) {
-        return null;
-    }
-    const next: PaymentConfig = [
-        chainId,
-        recipient,
-        minWeiHex,
-        durationSecs,
-        chainName,
-        amountDisplay,
-        durationDisplay,
-    ];
-    configByWindow.set(ctx, next);
-    return next;
+    const parsed = validate(root.dataset, paymentDomStruct);
+    if (!parsed) return null;
+    configByWindow.set(ctx, parsed);
+    return parsed;
 };
 
 export const applyPaymentConfig = (
     ctx: Window,
-    cfg: AuthPaymentConfig | null | undefined
+    cfg: AuthPaymentConfig | null
 ): PaymentConfig | null => {
-    const prev = getActivePaymentConfig(ctx);
-    if (!cfg) return prev;
-    const chainId =
-        cfg[AUTH_PAYMENT_CONFIG_CHAIN_ID] ||
-        (prev ? prev[PAYMENT_CONFIG_CHAIN_ID] : 0);
-    const recipient = (
-        cfg[AUTH_PAYMENT_CONFIG_RECIPIENT_ADDRESS] ||
-        (prev ? prev[PAYMENT_CONFIG_RECIPIENT] : '')
-    )
-        .trim()
-        .toLowerCase();
-    const minWeiHex = (
-        cfg[AUTH_PAYMENT_CONFIG_MIN_PAYMENT_WEI] ||
-        (prev ? prev[PAYMENT_CONFIG_MIN_WEI_HEX] : '')
-    )
-        .trim()
-        .toLowerCase();
-    const durationSecs =
-        cfg[AUTH_PAYMENT_CONFIG_ACCESS_DURATION_SECS] ||
-        (prev ? prev[PAYMENT_CONFIG_DURATION_SECS] : 0);
-    if (!isCompletePaymentConfig(chainId, recipient, minWeiHex, durationSecs)) {
-        return prev;
-    }
-    const chainName = (
-        cfg[AUTH_PAYMENT_CONFIG_CHAIN_NAME] ||
-        (prev ? prev[PAYMENT_CONFIG_CHAIN_NAME] : '')
-    ).trim();
-    const minPaymentDisplay = (
-        cfg[AUTH_PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY] ||
-        (prev ? prev[PAYMENT_CONFIG_MIN_PAYMENT_DISPLAY] : '')
-    ).trim();
-    const durationDisplay = (
-        cfg[AUTH_PAYMENT_CONFIG_ACCESS_DURATION_DISPLAY] ||
-        (prev ? prev[PAYMENT_CONFIG_DURATION_DISPLAY] : '')
-    ).trim();
-    const next: PaymentConfig = [
-        chainId,
-        recipient,
-        minWeiHex,
-        durationSecs,
-        chainName,
-        minPaymentDisplay,
-        durationDisplay,
-    ];
-    configByWindow.set(ctx, next);
-    return next;
+    const parsed = validate(cfg, paymentProtoStruct);
+    if (!parsed) return getActivePaymentConfig(ctx);
+    configByWindow.set(ctx, parsed);
+    return parsed;
 };
 
 const RES_OBJ = 0 as const;

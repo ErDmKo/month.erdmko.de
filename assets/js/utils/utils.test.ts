@@ -37,6 +37,7 @@ import {
     isBoolean,
     isFunction,
     objectStruct,
+    tupleStruct,
     trim,
     validate,
 } from './index';
@@ -311,6 +312,12 @@ test('objectStruct and validate extract typed tuples from nested runtime objects
     const extracted = validate(host, hostStruct);
     assert.ok(extracted);
     assert.equal(extracted[FN_SLOT]('/auth/nonce'), 'window-host:/auth/nonce');
+
+    // tupleStruct validates positional array/tuple elements and rejects plain objects
+    const pairStruct = tupleStruct([0, isNumber], [1, isString, trim]);
+    assert.equal(validate({ 0: 1, 1: 'ok' }, pairStruct), undefined);
+    assert.equal(validate([1, '   '], pairStruct), undefined);
+    assert.deepEqual(validate([42, '  hello  '], pairStruct), [42, 'hello']);
 });
 
 test('taskFromPromise and taskCatch flatten Promise chains and recover from rejections', async () => {

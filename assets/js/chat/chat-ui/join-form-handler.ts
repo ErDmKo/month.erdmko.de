@@ -173,11 +173,7 @@ export const handlePayAndUnlock = (
             ctx,
             walletAddress,
             nickname,
-            undefined,
-            undefined,
-            (pendingTx: string) => {
-                state[CHAT_UI_STATE_PENDING_TX_HASH][SIGNAL_SET](pendingTx);
-            }
+            state[CHAT_UI_STATE_PENDING_TX_HASH][SIGNAL_SET]
         ),
         taskFork(
             (status: SessionStatus) => {

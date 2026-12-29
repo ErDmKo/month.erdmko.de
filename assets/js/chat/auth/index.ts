@@ -1,4 +1,4 @@
-import { bindArg, bindArgs, cont, pipe, taskChain } from '@month/utils';
+import { bindArg, bindArgs, cont, noop, pipe, taskChain } from '@month/utils';
 import type { Task } from '@month/utils';
 import {
     CLAIM_PAYMENT_RESPONSE_ACTIVATED,
@@ -96,26 +96,14 @@ export type { NonceChallenge, PaymentConfig, SessionStatus };
 export const savePendingPaymentTx = (
     ctx: Window,
     walletAddress: string,
-    txHash: string,
-    toWallet?: string,
-    valueHex?: string,
-    chainId?: number
+    txHash: string
 ): string => {
-    const cfg =
-        toWallet !== undefined &&
-        valueHex !== undefined &&
-        chainId !== undefined
-            ? null
-            : requirePaymentConfig(ctx);
+    const cfg = requirePaymentConfig(ctx);
     const normWallet = normalizeWalletAddress(walletAddress);
     const normTx = normalizeTxHash(txHash);
-    const normTo = normalizeWalletAddress(
-        toWallet ?? cfg![PAYMENT_CONFIG_RECIPIENT]
-    );
-    const normValue = (valueHex ?? cfg![PAYMENT_CONFIG_MIN_WEI_HEX])
-        .trim()
-        .toLowerCase();
-    const resolvedChainId = chainId ?? cfg![PAYMENT_CONFIG_CHAIN_ID];
+    const normTo = normalizeWalletAddress(cfg[PAYMENT_CONFIG_RECIPIENT]);
+    const normValue = cfg[PAYMENT_CONFIG_MIN_WEI_HEX];
+    const resolvedChainId = cfg[PAYMENT_CONFIG_CHAIN_ID];
     ctx.localStorage.setItem(
         PENDING_PAYMENT_STORAGE_KEY,
         `${normTx}|${normWallet}|${normTo}|${normValue}|${resolvedChainId}`
@@ -125,29 +113,19 @@ export const savePendingPaymentTx = (
 
 export const loadPendingPaymentTx = (
     ctx: Window,
-    walletAddress: string,
-    toWallet?: string,
-    valueHex?: string,
-    chainId?: number
+    walletAddress: string
 ): string => {
     const raw = ctx.localStorage.getItem(PENDING_PAYMENT_STORAGE_KEY);
-    if (!raw) return '';
-    const cfg = getActivePaymentConfig(ctx);
-    const rawTo = toWallet ?? cfg?.[PAYMENT_CONFIG_RECIPIENT];
-    const rawValue = valueHex ?? cfg?.[PAYMENT_CONFIG_MIN_WEI_HEX];
-    const rawChainId = chainId ?? cfg?.[PAYMENT_CONFIG_CHAIN_ID];
-    if (!rawTo || !rawValue || !rawChainId) return '';
-    const expectedTo = rawTo.trim().toLowerCase();
-    const expectedValue = rawValue.trim().toLowerCase();
-    const expectedChainId = String(rawChainId);
+    const cfg = raw ? getActivePaymentConfig(ctx) : null;
+    if (!raw || !cfg) return '';
     const [storedTx, storedWallet, storedTo, storedValue, storedChain] =
         raw.split('|');
     if (
         storedTx &&
         storedWallet === walletAddress.trim().toLowerCase() &&
-        storedTo === expectedTo &&
-        storedValue === expectedValue &&
-        storedChain === expectedChainId
+        storedTo === cfg[PAYMENT_CONFIG_RECIPIENT] &&
+        storedValue === cfg[PAYMENT_CONFIG_MIN_WEI_HEX] &&
+        storedChain === String(cfg[PAYMENT_CONFIG_CHAIN_ID])
     ) {
         return storedTx;
     }
@@ -173,17 +151,11 @@ const signAndVerifyChallengeTask = (
 const verifyChallengeOnChainTask = (
     ctx: Window,
     challenge: NonceChallenge
-): Task<SessionStatus> => {
-    const cfg = requirePaymentConfig(ctx);
-    return pipe(
-        ensureWalletChainTask(
-            ctx,
-            cfg[PAYMENT_CONFIG_CHAIN_ID],
-            cfg[PAYMENT_CONFIG_CHAIN_NAME]
-        ),
+): Task<SessionStatus> =>
+    pipe(
+        ensureWalletChainTask(ctx, requirePaymentConfig(ctx)),
         taskChain(bindArgs([ctx, challenge], signAndVerifyChallengeTask))
     );
-};
 
 export const connectAndSignInTask = (ctx: Window): Task<SessionStatus> =>
     pipe(
@@ -198,9 +170,7 @@ export const pollClaimPaymentTask =
         fromWallet: string,
         txHash: string,
         nickname: string,
-        maxPollAttempts: number = DEFAULT_CLAIM_POLL_ATTEMPTS,
-        pollIntervalMs: number = DEFAULT_CLAIM_POLL_INTERVAL_MS,
-        onPendingTx?: (txHash: string) => void
+        onPendingTx: (txHash: string) => void
     ): Task<SessionStatus> =>
     (resolve, reject) => {
         const normWallet = normalizeWalletAddress(fromWallet);
@@ -226,16 +196,16 @@ export const pollClaimPaymentTask =
                             return;
                         }
                         clearPendingPaymentTx(ctx);
-                        onPendingTx?.('');
+                        onPendingTx('');
                         resolve(status);
                         return;
                     }
                     if (variant === CLAIM_PAYMENT_RESPONSE_PENDING) {
-                        onPendingTx?.(txHash);
-                        if (attempt + 1 < maxPollAttempts) {
+                        onPendingTx(txHash);
+                        if (attempt + 1 < DEFAULT_CLAIM_POLL_ATTEMPTS) {
                             ctx.setTimeout(
                                 bindArg(attempt + 1, attemptClaim),
-                                pollIntervalMs
+                                DEFAULT_CLAIM_POLL_INTERVAL_MS
                             );
                             return;
                         }
@@ -247,11 +217,11 @@ export const pollClaimPaymentTask =
                         variant === CLAIM_PAYMENT_RESPONSE_INVALID_TRANSACTION
                     ) {
                         clearPendingPaymentTx(ctx);
-                        onPendingTx?.('');
+                        onPendingTx('');
                         reject(new Error(claimPaymentOutcomeMessage(outcome)));
                         return;
                     }
-                    onPendingTx?.(txHash);
+                    onPendingTx(txHash);
                     reject(new Error(claimPaymentOutcomeMessage(outcome)));
                 },
                 (err: unknown) => {
@@ -263,15 +233,15 @@ export const pollClaimPaymentTask =
                                 session[SESSION_STATUS_WALLET] === normWallet
                             ) {
                                 clearPendingPaymentTx(ctx);
-                                onPendingTx?.('');
+                                onPendingTx('');
                                 resolve(session);
                                 return;
                             }
-                            onPendingTx?.(txHash);
+                            onPendingTx(txHash);
                             reject(err);
                         },
                         () => {
-                            onPendingTx?.(txHash);
+                            onPendingTx(txHash);
                             reject(err);
                         }
                     );
@@ -286,30 +256,16 @@ const saveAndPollClaimTask = (
     ctx: Window,
     fromWallet: string,
     nickname: string,
-    toWallet: string,
-    valueHex: string,
-    chainId: number,
-    maxPollAttempts: number,
-    pollIntervalMs: number,
-    onPendingTx: ((txHash: string) => void) | undefined,
+    onPendingTx: (txHash: string) => void,
     txHash: string
 ): Task<SessionStatus> => {
-    const savedTx = savePendingPaymentTx(
-        ctx,
-        fromWallet,
-        txHash,
-        toWallet,
-        valueHex,
-        chainId
-    );
-    onPendingTx?.(savedTx);
+    const savedTx = savePendingPaymentTx(ctx, fromWallet, txHash);
+    onPendingTx(savedTx);
     return pollClaimPaymentTask(
         ctx,
         fromWallet,
         savedTx,
         nickname,
-        maxPollAttempts,
-        pollIntervalMs,
         onPendingTx
     );
 };
@@ -318,55 +274,18 @@ export const payAndClaimTask = (
     ctx: Window,
     fromWallet: string,
     nickname: string,
-    toWallet?: string,
-    valueHex?: string,
-    onPendingTx?: (txHash: string) => void,
-    maxPollAttempts: number = DEFAULT_CLAIM_POLL_ATTEMPTS,
-    pollIntervalMs: number = DEFAULT_CLAIM_POLL_INTERVAL_MS,
-    targetChainId?: number
+    onPendingTx: (txHash: string) => void = noop
 ): Task<SessionStatus> => {
-    const cfg =
-        toWallet !== undefined &&
-        valueHex !== undefined &&
-        targetChainId !== undefined
-            ? getActivePaymentConfig(ctx)
-            : requirePaymentConfig(ctx);
-    const resolvedTo = toWallet ?? cfg![PAYMENT_CONFIG_RECIPIENT];
-    const resolvedValue = valueHex ?? cfg![PAYMENT_CONFIG_MIN_WEI_HEX];
-    const resolvedChainId = targetChainId ?? cfg![PAYMENT_CONFIG_CHAIN_ID];
-    const resolvedChainName = cfg ? cfg[PAYMENT_CONFIG_CHAIN_NAME] : undefined;
-    const existingPendingTx = loadPendingPaymentTx(
-        ctx,
-        fromWallet,
-        resolvedTo,
-        resolvedValue,
-        resolvedChainId
-    );
+    const cfg = requirePaymentConfig(ctx);
+    const existingPendingTx = loadPendingPaymentTx(ctx, fromWallet);
 
     return pipe(
         existingPendingTx
             ? cont(existingPendingTx)
-            : sendPaymentTransactionTask(
-                  ctx,
-                  fromWallet,
-                  resolvedTo,
-                  resolvedValue,
-                  resolvedChainId,
-                  resolvedChainName
-              ),
+            : sendPaymentTransactionTask(ctx, fromWallet, cfg),
         taskChain(
             bindArgs(
-                [
-                    ctx,
-                    fromWallet,
-                    nickname,
-                    resolvedTo,
-                    resolvedValue,
-                    resolvedChainId,
-                    maxPollAttempts,
-                    pollIntervalMs,
-                    onPendingTx,
-                ],
+                [ctx, fromWallet, nickname, onPendingTx],
                 saveAndPollClaimTask
             )
         )

@@ -31,6 +31,13 @@ import {
     extractErrorInfo,
 } from '@month/telemetry';
 import { emitChatTelemetry } from '../telemetry';
+import {
+    PAYMENT_CONFIG_CHAIN_ID,
+    PAYMENT_CONFIG_CHAIN_NAME,
+    PAYMENT_CONFIG_MIN_WEI_HEX,
+    PAYMENT_CONFIG_RECIPIENT,
+} from './api';
+import type { PaymentConfig } from './api';
 
 const FIRST_ACCOUNT_INDEX = 0 as const;
 const WIN_ETHEREUM = 0 as const;
@@ -139,9 +146,9 @@ const ethereumRequestTask = (
         taskCatch(bindArgs([ctx, op], rethrowWalletError))
     );
 
-const chainSwitchError = (targetChainId: number, chainName?: string): Error =>
+const chainSwitchError = (cfg: PaymentConfig): Error =>
     new Error(
-        `Switch your wallet network to ${chainName || `Chain ${targetChainId}`} (chain ID ${targetChainId}) to continue.`
+        `Switch your wallet network to ${cfg[PAYMENT_CONFIG_CHAIN_NAME]} (chain ID ${cfg[PAYMENT_CONFIG_CHAIN_ID]}) to continue.`
     );
 
 const readChainIdTask = (ctx: Window): Task<number> =>
@@ -151,30 +158,27 @@ const readChainIdTask = (ctx: Window): Task<number> =>
     );
 
 const assertTargetChain = (
-    targetChainId: number,
-    chainName: string | undefined,
+    cfg: PaymentConfig,
     verifiedChainId: number
 ): number => {
+    const targetChainId = cfg[PAYMENT_CONFIG_CHAIN_ID];
     if (verifiedChainId !== 0 && verifiedChainId !== targetChainId) {
-        throw chainSwitchError(targetChainId, chainName);
+        throw chainSwitchError(cfg);
     }
     return targetChainId;
 };
 
-const rejectChainSwitch = (
-    targetChainId: number,
-    chainName: string | undefined
-): never => {
-    throw chainSwitchError(targetChainId, chainName);
+const rejectChainSwitch = (cfg: PaymentConfig): never => {
+    throw chainSwitchError(cfg);
 };
 
 const switchToTargetChainTask = (
     ctx: Window,
-    targetChainId: number,
-    chainName: string | undefined,
+    cfg: PaymentConfig,
     currentChainId: number
-): Task<number> =>
-    currentChainId === targetChainId
+): Task<number> => {
+    const targetChainId = cfg[PAYMENT_CONFIG_CHAIN_ID];
+    return currentChainId === targetChainId
         ? cont(targetChainId)
         : pipe(
               ethereumRequestTask(
@@ -184,20 +188,18 @@ const switchToTargetChainTask = (
                   [{ ['chainId']: formatChainIdHex(targetChainId) }]
               ),
               taskChain(bindArg(ctx, readChainIdTask)),
-              taskMap(bindArgs([targetChainId, chainName], assertTargetChain)),
-              taskCatch(bindArgs([targetChainId, chainName], rejectChainSwitch))
+              taskMap(bindArg(cfg, assertTargetChain)),
+              taskCatch(bindArg(cfg, rejectChainSwitch))
           );
+};
 
 export const ensureWalletChainTask = (
     ctx: Window,
-    targetChainId: number,
-    chainName?: string
+    cfg: PaymentConfig
 ): Task<number> =>
     pipe(
         readChainIdTask(ctx),
-        taskChain(
-            bindArgs([ctx, targetChainId, chainName], switchToTargetChainTask)
-        )
+        taskChain(bindArgs([ctx, cfg], switchToTargetChainTask))
     );
 
 const extractFirstAccount = (result: unknown): string => {
@@ -253,8 +255,7 @@ export const signSiweMessageTask = (
 const requestSendTransactionTask = (
     ctx: Window,
     fromWallet: string,
-    toWallet: string,
-    valueHex: string
+    cfg: PaymentConfig
 ): Task<unknown> =>
     ethereumRequestTask(
         ctx,
@@ -263,8 +264,8 @@ const requestSendTransactionTask = (
         [
             {
                 ['from']: normalizeWalletAddress(fromWallet),
-                ['to']: normalizeWalletAddress(toWallet),
-                ['value']: valueHex,
+                ['to']: normalizeWalletAddress(cfg[PAYMENT_CONFIG_RECIPIENT]),
+                ['value']: cfg[PAYMENT_CONFIG_MIN_WEI_HEX],
             },
         ]
     );
@@ -272,18 +273,10 @@ const requestSendTransactionTask = (
 export const sendPaymentTransactionTask = (
     ctx: Window,
     fromWallet: string,
-    toWallet: string,
-    valueHex: string,
-    targetChainId: number,
-    chainName?: string
+    cfg: PaymentConfig
 ): Task<string> =>
     pipe(
-        ensureWalletChainTask(ctx, targetChainId, chainName),
-        taskChain(
-            bindArgs(
-                [ctx, fromWallet, toWallet, valueHex],
-                requestSendTransactionTask
-            )
-        ),
+        ensureWalletChainTask(ctx, cfg),
+        taskChain(bindArgs([ctx, fromWallet, cfg], requestSendTransactionTask)),
         taskMap(extractTxHash)
     );

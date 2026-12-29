@@ -259,10 +259,7 @@ test('requestAccountsTask, signSiweMessageTask, and sendPaymentTransactionTask c
         sendPaymentTransactionTask(
             ctx,
             SAMPLE_WALLET_MIXED,
-            SAMPLE_RECIPIENT,
-            SAMPLE_MIN_WEI_HEX,
-            1,
-            'Ethereum Mainnet'
+            SAMPLE_PROTO_PAYMENT_CFG
         )
     );
     assert.equal(txHash, SAMPLE_TX_HASH);
@@ -845,10 +842,7 @@ test('wrong-chain wallet requests wallet_switchEthereumChain and sends no transf
                 sendPaymentTransactionTask(
                     ctx,
                     SAMPLE_WALLET_LOWER,
-                    SAMPLE_RECIPIENT,
-                    SAMPLE_MIN_WEI_HEX,
-                    1,
-                    'Ethereum Mainnet'
+                    SAMPLE_PROTO_PAYMENT_CFG
                 )
             ),
         /Switch your wallet network to Ethereum Mainnet \(chain ID 1\) to continue\./
@@ -867,10 +861,7 @@ test('wrong-chain wallet requests wallet_switchEthereumChain and sends no transf
         sendPaymentTransactionTask(
             ctx,
             SAMPLE_WALLET_LOWER,
-            SAMPLE_RECIPIENT,
-            SAMPLE_MIN_WEI_HEX,
-            1,
-            'Ethereum Mainnet'
+            SAMPLE_PROTO_PAYMENT_CFG
         )
     );
     assert.equal(txHash, SAMPLE_TX_HASH);

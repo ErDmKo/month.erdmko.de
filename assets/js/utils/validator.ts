@@ -30,7 +30,8 @@ export const trim = (val: string): string | undefined => {
 
 export const nullable = <T>(val: T | undefined | null): T | null => val ?? null;
 
-type ValidatorStep = ((v: any) => any) | readonly FieldRule[];
+type ValidatorStep =
+    ((v: any) => any) | readonly FieldRule[] | readonly TupleRule[];
 
 export type FieldRule =
     | readonly [key: string, s1: ValidatorStep]
@@ -42,9 +43,21 @@ export type FieldRule =
           s3: ValidatorStep,
       ];
 
+export type TupleRule =
+    | readonly [index: number, s1: ValidatorStep]
+    | readonly [index: number, s1: ValidatorStep, s2: ValidatorStep]
+    | readonly [
+          index: number,
+          s1: ValidatorStep,
+          s2: ValidatorStep,
+          s3: ValidatorStep,
+      ];
+
+type StructRule = FieldRule | TupleRule;
+
 type StepOutput<S> = S extends (v: any) => infer R
     ? R
-    : S extends readonly FieldRule[]
+    : S extends readonly StructRule[]
       ? InferObjectTuple<S> | undefined
       : unknown;
 
@@ -52,19 +65,23 @@ type ApplyStep<Prev, S> = S extends typeof nullable
     ? Exclude<Prev, undefined> | null
     : Exclude<StepOutput<S>, undefined> | Extract<Prev, null>;
 
-type InferField<F> = F extends readonly [string, infer S1]
+type InferField<F> = F extends readonly [string | number, infer S1]
     ? Exclude<StepOutput<S1>, undefined>
-    : F extends readonly [string, infer S1, infer S2]
+    : F extends readonly [string | number, infer S1, infer S2]
       ? ApplyStep<StepOutput<S1>, S2>
-      : F extends readonly [string, infer S1, infer S2, infer S3]
+      : F extends readonly [string | number, infer S1, infer S2, infer S3]
         ? ApplyStep<ApplyStep<StepOutput<S1>, S2>, S3>
         : unknown;
 
-export type InferObjectTuple<Fields extends readonly FieldRule[]> = {
+export type InferObjectTuple<Fields extends readonly StructRule[]> = {
     readonly [K in keyof Fields]: InferField<Fields[K]>;
 };
 
 export const objectStruct = <const Fields extends readonly FieldRule[]>(
+    ...fields: Fields
+): Fields => fields;
+
+export const tupleStruct = <const Fields extends readonly TupleRule[]>(
     ...fields: Fields
 ): Fields => fields;
 
@@ -78,20 +95,24 @@ const runStep = (current: unknown, step: ValidatorStep): unknown => {
     if (typeof step === 'function') {
         return step(current);
     }
-    return applyObjectStruct(current, step);
+    return applyStruct(current, step);
 };
 
-const applyObjectStruct = (
+const applyStruct = (
     val: unknown,
-    fields: readonly FieldRule[]
+    fields: readonly StructRule[]
 ): readonly unknown[] | undefined => {
-    const record = isObject(val);
-    if (!record) return undefined;
+    const isTuple =
+        fields.length > 0 && typeof fields[0][FIELD_KEY] === 'number';
+    const container = isTuple ? isArray(val) : isObject(val);
+    if (!container) return undefined;
     const out: unknown[] = [];
     for (const rule of fields) {
-        const raw = record[rule[FIELD_KEY]];
+        const raw = (container as Record<string | number, unknown>)[
+            rule[FIELD_KEY]
+        ];
         let current: unknown =
-            typeof raw === 'function' ? raw.bind(record) : raw;
+            typeof raw === 'function' ? raw.bind(container) : raw;
         for (let i = FIRST_STEP; i < rule.length; i++) {
             current = runStep(current, rule[i] as ValidatorStep);
         }
@@ -101,7 +122,7 @@ const applyObjectStruct = (
     return out;
 };
 
-export function validate<const Fields extends readonly FieldRule[]>(
+export function validate<const Fields extends readonly StructRule[]>(
     val: unknown,
     schema: Fields
 ): InferObjectTuple<Fields> | undefined;
