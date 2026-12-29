@@ -4,40 +4,41 @@
 
 All open work across the repository is grouped into four sequential queues ordered by production risk, user impact, and technical dependencies.
 
-### Queue 1 — Production Hardening & Critical Call UX (P1)
+### Queue 1 — Production Hardening, Subdomain Separation & Critical Call UX (P1)
 
 | Order | Ticket | Priority | Work | Status |
 | --- | --- | --- | --- | --- |
 | 1 | [DEPLOY-40](deployment/DEPLOY-40-bind-http-port-to-loopback.md) | P1 | Bind application HTTP port `8080` to loopback only (`127.0.0.1`) | Planned |
 | 2 | [DEPLOY-50](deployment/DEPLOY-50-remove-unauthenticated-ws-echo.md) | P1 | Remove legacy unauthenticated echo WebSocket (`GET /ws`) and dead client module | Planned |
-| 3 | [CALL-81](calls/CALL-81-ws-auto-reconnect.md) | P1 | Bounded exponential-backoff WebSocket auto-reconnect on `/chat` and rooms | Planned |
-| 4 | [CALL-82](calls/CALL-82-wallet-address-and-qr-calling.md) | P1 | Own `0x...` address copy UX, `ethereum:` QR display & QR-code call scanning | Planned |
-| 5 | [CALL-83](calls/CALL-83-server-ringtone-audio.md) | P1 | Server-provided ringtone & ringback audio with autoplay handling | Planned |
+| 3 | [DEPLOY-60](deployment/DEPLOY-60-chat-subdomain-routing.md) | P1 | Serve Chat as a standalone sub-product subdomain (`chat.erdmko.dev`) with reusable host routing | Planned |
+| 4 | [CALL-81](calls/CALL-81-ws-auto-reconnect.md) | P1 | Bounded exponential-backoff WebSocket auto-reconnect on `/chat` and rooms | Planned |
+| 5 | [CALL-82](calls/CALL-82-wallet-address-and-qr-calling.md) | P1 | Own `0x...` address copy UX, `ethereum:` QR display & QR-code call scanning | Planned |
+| 6 | [CALL-83](calls/CALL-83-server-ringtone-audio.md) | P1 | Server-provided ringtone & ringback audio with autoplay handling | Planned |
 
 ### Queue 2 — Frontend Architecture Refactors (P2)
 
 | Order | Ticket | Priority | Work | Status |
 | --- | --- | --- | --- | --- |
-| 6 | [ARCH-10](arch/ARCH-10-resettable-store-and-split-chat-ui-state.md) | P2 | `SIGNAL_RESET` / resettable store helper & split `ChatUiState` into domain tuples | Planned |
-| 7 | [ARCH-20](arch/ARCH-20-transport-level-request-id-correlation.md) | P2 | Lift `request_id` generation & response/error correlation to `assets/js/chat/protocol/` | Planned |
+| 7 | [ARCH-10](arch/ARCH-10-resettable-store-and-split-chat-ui-state.md) | P2 | `SIGNAL_RESET` / resettable store helper & split `ChatUiState` into domain tuples | Planned |
+| 8 | [ARCH-20](arch/ARCH-20-transport-level-request-id-correlation.md) | P2 | Lift `request_id` generation & response/error correlation to `assets/js/chat/protocol/` | Planned |
 
 ### Queue 3 — Localization & Performance (P2)
 
 | Order | Ticket | Priority | Work | Status |
 | --- | --- | --- | --- | --- |
-| 8 | [I18N-05](i18n/I18N-05-generated-i18n-contract.md) | P2 | Bazel-generated Server↔Client i18n contract (`gen/i18n.ts` + Rust/Tera keys) | Planned |
-| 9 | [I18N-10](i18n/I18N-10-chat-localization.md) | P2 | Support English & Russian localization for `/chat` landing, onboarding, and rooms | Planned |
-| 10 | [PERF-10](performance/PERF-10-static-asset-compression.md) | P2 | Build and serve precompressed Brotli/gzip static assets | Planned |
+| 9 | [I18N-05](i18n/I18N-05-generated-i18n-contract.md) | P2 | Bazel-generated Server↔Client i18n contract (`gen/i18n.ts` + Rust/Tera keys) | Planned |
+| 10 | [I18N-10](i18n/I18N-10-chat-localization.md) | P2 | Support English & Russian localization for `/chat` landing, onboarding, and rooms | Planned |
+| 11 | [PERF-10](performance/PERF-10-static-asset-compression.md) | P2 | Build and serve precompressed Brotli/gzip static assets | Planned |
 
 ### Queue 4 — Post-MVP Product Epics (P2 / P3)
 
 | Order | Ticket | Priority | Work | Status |
 | --- | --- | --- | --- | --- |
-| 11 | [CALL-84](calls/CALL-84-wallet-invite-flow.md) | P2 | Actionable wallet invite link / share flow on `NOT_REGISTERED` call end | Planned |
-| 12 | [CALL-90](calls/CALL-90-multi-room-multiplexed-voice.md) | P2 | Multi-room multiplexed GStreamer voice engine (1 stream per user) & per-room mute | Planned |
-| 13 | [CONTACTS-10](contacts/CONTACTS-10-address-book-trusted-peers-and-blocklist.md) | P3 | Wallet address book, personal aliases, trusted peers, blocklist & DND policies | Planned |
-| 14 | [ROOMS-10](rooms/ROOMS-10-managed-private-rooms-and-moderation.md) | P3 | User-created managed private group rooms, dynamic roles & moderation | Planned |
-| 15 | [E2EE-00..50](e2ee/README.md) | P3 | End-to-end encryption for messages and attachments | Planned |
+| 12 | [CALL-84](calls/CALL-84-wallet-invite-flow.md) | P2 | Actionable wallet invite link / share flow on `NOT_REGISTERED` call end | Planned |
+| 13 | [CALL-90](calls/CALL-90-multi-room-multiplexed-voice.md) | P2 | Multi-room multiplexed GStreamer voice engine (1 stream per user) & per-room mute | Planned |
+| 14 | [CONTACTS-10](contacts/CONTACTS-10-address-book-trusted-peers-and-blocklist.md) | P3 | Wallet address book, personal aliases, trusted peers, blocklist & DND policies | Planned |
+| 15 | [ROOMS-10](rooms/ROOMS-10-managed-private-rooms-and-moderation.md) | P3 | User-created managed private group rooms, dynamic roles & moderation | Planned |
+| 16 | [E2EE-00..50](e2ee/README.md) | P3 | End-to-end encryption for messages and attachments | Planned |
 
 ---
 
