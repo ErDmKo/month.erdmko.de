@@ -1,5 +1,5 @@
 use actix_web::HttpRequest;
-use actix_web::{Responder, get, web};
+use actix_web::{Responder, route, web};
 use serde::{Deserialize, Serialize};
 use slug::slugify;
 use tera::Context;
@@ -12,7 +12,7 @@ struct SlugifyParams {
     query: Option<String>,
 }
 
-#[get("/slugify")]
+#[route("/slugify", method = "GET", method = "HEAD")]
 async fn slugify_page_handler(req: HttpRequest, info: web::Query<SlugifyParams>) -> impl Responder {
     let ref mut query_params = info.into_inner();
     query_params.result = match &query_params.query {

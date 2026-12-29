@@ -1,7 +1,7 @@
 use actix_files;
 use actix_web::dev::ServiceRequest;
 use actix_web::http::header;
-use actix_web::{App, HttpServer, middleware, web};
+use actix_web::{App, HttpServer, guard, middleware, web};
 use actix_web_grants::GrantsMiddleware;
 use db::check_token;
 use env_logger;
@@ -37,6 +37,19 @@ async fn get_static_from_root(
             let mut full_path = ctx.static_path.clone();
             let path_list: Vec<&str> = pattern.split("/").collect();
             let file_name = path_list.last().unwrap_or(&"robots.txt");
+            if pages::domains::is_chat_request(&req) {
+                match *file_name {
+                    "favicon.ico" => {
+                        full_path.push("img/chat/favicon.ico");
+                        return Ok(actix_files::NamedFile::open(full_path)?);
+                    }
+                    "site.webmanifest" => {
+                        full_path.push("chat.webmanifest");
+                        return Ok(actix_files::NamedFile::open(full_path)?);
+                    }
+                    _ => {}
+                }
+            }
             full_path.push(file_name);
             Ok(actix_files::NamedFile::open(full_path)?)
         }
@@ -147,14 +160,34 @@ async fn main() -> std::io::Result<()> {
             .wrap(middleware::Logger::default())
             .wrap(auth)
             .app_data(templates.clone())
-            .route("/version", web::get().to(version::version_handler))
+            .route(
+                "/version",
+                web::route()
+                    .guard(guard::Any(guard::Get()).or(guard::Head()))
+                    .to(version::version_handler),
+            )
             .service(telemetry::post_telemetry_handler)
             .service(pages::robots_txt_handler)
             .service(pages::sitemap_xml_handler)
             .service(actix_files::Files::new("/static", &static_path).show_files_listing())
-            .route("/favicon.ico", web::get().to(get_static_from_root))
-            .route("/site.webmanifest", web::get().to(get_static_from_root))
-            .route("/browserconfig.xml", web::get().to(get_static_from_root))
+            .route(
+                "/favicon.ico",
+                web::route()
+                    .guard(guard::Any(guard::Get()).or(guard::Head()))
+                    .to(get_static_from_root),
+            )
+            .route(
+                "/site.webmanifest",
+                web::route()
+                    .guard(guard::Any(guard::Get()).or(guard::Head()))
+                    .to(get_static_from_root),
+            )
+            .route(
+                "/browserconfig.xml",
+                web::route()
+                    .guard(guard::Any(guard::Get()).or(guard::Head()))
+                    .to(get_static_from_root),
+            )
             .service(
                 web::scope("")
                     .guard(pages::chat_host_guard())

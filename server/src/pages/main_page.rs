@@ -1,4 +1,5 @@
-use actix_web::{HttpRequest, HttpResponse, Responder, get};
+use actix_web::http::Method;
+use actix_web::{HttpRequest, HttpResponse, Responder, route};
 use chrono::{Datelike, Local};
 use serde::Serialize;
 use tera::Context;
@@ -140,7 +141,7 @@ fn get_page_ctx(chat_href: String) -> MainPageContext<MainPageLinkString> {
     return string_context;
 }
 
-#[get("/")]
+#[route("/", method = "GET", method = "HEAD")]
 pub async fn main_page_handler(req: HttpRequest) -> impl Responder {
     let chat_href = format!("{}/", domains::chat_redirect_origin_for_req(&req));
     let page_ctx = get_page_ctx(chat_href);
@@ -148,8 +149,13 @@ pub async fn main_page_handler(req: HttpRequest) -> impl Responder {
     return utils::render(req, "main.html", &ctx).await;
 }
 
-#[get("/robots.txt")]
+#[route("/robots.txt", method = "GET", method = "HEAD")]
 pub async fn robots_txt_handler(req: HttpRequest) -> HttpResponse {
+    if req.method() == Method::HEAD {
+        return HttpResponse::Ok()
+            .content_type("text/plain; charset=utf-8")
+            .finish();
+    }
     let base = domains::site_url_for_req(&req);
     let body = if domains::is_chat_request(&req) {
         format!(
@@ -165,8 +171,13 @@ pub async fn robots_txt_handler(req: HttpRequest) -> HttpResponse {
         .body(body)
 }
 
-#[get("/sitemap.xml")]
+#[route("/sitemap.xml", method = "GET", method = "HEAD")]
 pub async fn sitemap_xml_handler(req: HttpRequest) -> HttpResponse {
+    if req.method() == Method::HEAD {
+        return HttpResponse::Ok()
+            .content_type("application/xml; charset=utf-8")
+            .finish();
+    }
     let (base, static_paths): (String, &[&str]) = if domains::is_chat_request(&req) {
         (domains::chat_origin(), &["/"])
     } else {

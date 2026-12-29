@@ -1,5 +1,5 @@
 use super::utils;
-use actix_web::{HttpRequest, Responder, get, web};
+use actix_web::{HttpRequest, Responder, route, web};
 use rand::prelude::*;
 use rand::thread_rng;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ pub struct RandomParams {
 static START: i32 = 0;
 static END: i32 = 100;
 
-#[get("/random")]
+#[route("/random", method = "GET", method = "HEAD")]
 pub async fn random_page_handler(
     req: HttpRequest,
     info: web::Query<RandomParams>,

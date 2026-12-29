@@ -3,7 +3,7 @@ use crate::db::{delete_promt, insert_data_promt, insert_promt, insert_status_pro
 use actix_multipart::Multipart;
 use actix_web::http::StatusCode;
 use actix_web::web::Redirect;
-use actix_web::{HttpRequest, HttpResponse, Responder, Result, get, post, web};
+use actix_web::{HttpRequest, HttpResponse, Responder, Result, get, post, route, web};
 use actix_web_grants::protect;
 use base64::{decode, encode};
 use futures_util::StreamExt as _;
@@ -165,7 +165,7 @@ async fn post_task_page_handler(
     Result::Ok(Redirect::to("/image").using_status_code(StatusCode::FOUND))
 }
 
-#[get("/image")]
+#[route("/image", method = "GET", method = "HEAD")]
 async fn image_page_handler(app_ctx: web::Data<AppCtx>, req: HttpRequest) -> impl Responder {
     let mut ctx = Context::new();
     let query_result = query_promts(app_ctx, None).await?;
@@ -185,7 +185,7 @@ async fn image_page_handler(app_ctx: web::Data<AppCtx>, req: HttpRequest) -> imp
     return utils::render(req, "image.html", &ctx).await;
 }
 
-#[get("/base64")]
+#[route("/base64", method = "GET", method = "HEAD")]
 async fn base64_page_handler(req: HttpRequest, info: web::Query<Base64Params>) -> impl Responder {
     let ref mut query_params = info.into_inner();
     match &query_params.query {

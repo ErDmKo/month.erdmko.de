@@ -1,4 +1,4 @@
-use actix_web::HttpResponse;
+use actix_web::{HttpRequest, HttpResponse, http::Method};
 use serde_json::{Value, json};
 
 const SHORT_COMMIT_LEN: usize = 7;
@@ -46,7 +46,10 @@ pub fn info() -> Value {
     })
 }
 
-pub async fn version_handler() -> HttpResponse {
+pub async fn version_handler(req: HttpRequest) -> HttpResponse {
+    if req.method() == Method::HEAD {
+        return HttpResponse::Ok().content_type("application/json").finish();
+    }
     HttpResponse::Ok().json(info())
 }
 
@@ -83,7 +86,14 @@ mod tests {
     #[actix_web::test]
     async fn version_endpoint_returns_build_metadata() {
         let app = actix_web::test::init_service(
-            actix_web::App::new().route("/version", actix_web::web::get().to(version_handler)),
+            actix_web::App::new().route(
+                "/version",
+                actix_web::web::route()
+                    .guard(
+                        actix_web::guard::Any(actix_web::guard::Get()).or(actix_web::guard::Head()),
+                    )
+                    .to(version_handler),
+            ),
         )
         .await;
         let request = actix_web::test::TestRequest::get()
@@ -95,5 +105,22 @@ mod tests {
         for key in ["branch", "commit", "short_commit", "dirty", "build_time"] {
             assert!(body.get(key).is_some(), "missing version field {key}");
         }
+
+        let head_resp = actix_web::test::call_service(
+            &app,
+            actix_web::test::TestRequest::with_uri("/version")
+                .method(actix_web::http::Method::HEAD)
+                .to_request(),
+        )
+        .await;
+        assert_eq!(head_resp.status(), actix_web::http::StatusCode::OK);
+        assert_eq!(
+            head_resp
+                .headers()
+                .get(actix_web::http::header::CONTENT_TYPE)
+                .unwrap(),
+            "application/json"
+        );
+        assert!(actix_web::test::read_body(head_resp).await.is_empty());
     }
 }

@@ -1,11 +1,11 @@
 {% extends "chat_base.html" %}
-{% block title %}WebRTC Voice &amp; Chat Rooms — Sign In &amp; Pay with ETH (No Phone or Cards){% endblock title %}
-{% block desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display }} across all rooms for {{ payment_amount_display }} on {{ payment_chain_name }}.{% endblock desc %}
+{% block title %}ErDmKo Chat — Browser Voice &amp; Chat Rooms (Pay with ETH){% endblock title %}
+{% block desc %}Browser 1-on-1 voice calls, chat rooms, and file sharing — no phone, cards, or apps. Free ETH sign-in; {{ payment_amount_display }} on {{ payment_chain_name }} unlocks {{ payment_access_duration_display }}.{% endblock desc %}
 {% block robots %}{% if target_room %}noindex, follow{% else %}index, follow, max-image-preview:large{% endif %}{% endblock robots %}
-{% block og_title %}WebRTC Voice &amp; Chat Rooms — Sign In &amp; Pay with ETH (No Phone or Cards){% endblock og_title %}
-{% block twitter_title %}WebRTC Voice &amp; Chat Rooms — Sign In &amp; Pay with ETH (No Phone or Cards){% endblock twitter_title %}
-{% block og_desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display }} across all rooms for {{ payment_amount_display }} on {{ payment_chain_name }}.{% endblock og_desc %}
-{% block twitter_desc %}Browser voice calls (WebRTC Opus), live chat, and file sharing with zero phone numbers, emails, bank cards, or app stores. Sign in free with your Ethereum wallet (SIWE) and unlock {{ payment_access_duration_display }} across all rooms for {{ payment_amount_display }} on {{ payment_chain_name }}.{% endblock twitter_desc %}
+{% block og_title %}ErDmKo Chat — Browser Voice &amp; Chat Rooms (Pay with ETH){% endblock og_title %}
+{% block twitter_title %}ErDmKo Chat — Browser Voice &amp; Chat Rooms (Pay with ETH){% endblock twitter_title %}
+{% block og_desc %}Browser 1-on-1 voice calls, chat rooms, and file sharing — no phone, cards, or apps. Free ETH sign-in; {{ payment_amount_display }} on {{ payment_chain_name }} unlocks {{ payment_access_duration_display }}.{% endblock og_desc %}
+{% block twitter_desc %}Browser 1-on-1 voice calls, chat rooms, and file sharing — no phone, cards, or apps. Free ETH sign-in; {{ payment_amount_display }} on {{ payment_chain_name }} unlocks {{ payment_access_duration_display }}.{% endblock twitter_desc %}
 {% block head %}
 <script async src="/static/js/{{ bundle_name | default(value="chat") }}-bundle.js?v={{ asset_version | default(value="1") }}"></script>
 <script type="application/ld+json">
@@ -13,22 +13,22 @@
   "@context": "https://schema.org",
   "@graph": [
     {
+      "@type": "WebSite",
+      "name": "ErDmKo Chat",
+      "url": "{{ site_url | safe }}/"
+    },
+    {
       "@type": "WebApplication",
-      "name": "WebRTC Voice & Text Chat Rooms",
+      "name": "ErDmKo Chat",
       "url": "{{ site_url | safe }}/",
+      "image": "{{ site_url | safe }}/static/img/chat/og-card.jpg",
       "applicationCategory": "CommunicationApplication",
-      "operatingSystem": "Any",
-      "description": "Browser voice and text chat rooms with WebRTC Opus calls, binary Protobuf WebSocket messaging, and chunked file sharing. No phone number, email, bank card, or app download required — Sign-In with Ethereum (SIWE) authentication and paid on-chain ETH access.",
-      "offers": {
-        "@type": "Offer",
-        "price": "{{ payment_amount_eth }}",
-        "priceCurrency": "ETH",
-        "description": "{{ payment_amount_display }} on {{ payment_chain_name }} unlocks {{ payment_access_duration_display }} of chat and voice room access."
-      },
+      "browserRequirements": "Requires a modern desktop or mobile browser with WebRTC and an EIP-1193 Ethereum wallet.",
+      "description": "Browser 1-on-1 direct voice calls, shared voice and text chat rooms, and chunked file sharing. No phone number, email, bank card, or app download required — Sign-In with Ethereum (SIWE) authentication and one-time on-chain ETH access ({{ payment_amount_display }} on {{ payment_chain_name }} for {{ payment_access_duration_display }}).",
       "featureList": [
         "No phone number, SIM card, email, or KYC — Sign-In with Ethereum (EIP-4361 SIWE) via a free off-chain wallet signature",
         "Direct on-chain ETH payment with no bank cards or recurring subscriptions ({{ payment_amount_display }} on {{ payment_chain_name }} for {{ payment_access_duration_display }})",
-        "100% browser-based low-latency WebRTC Opus voice calls powered by GStreamer with nothing to install",
+        "Direct 1-on-1 wallet-to-wallet browser voice calls and shared WebRTC voice rooms with nothing to install",
         "Binary Protobuf WebSocket transport with chunked file attachments over HTTPS/WSS"
       ]
     },
@@ -45,10 +45,10 @@
         },
         {
           "@type": "Question",
-          "name": "How do I invite people to a room?",
+          "name": "How do I call someone or invite people to a room?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Share any room URL such as /public/my-team. Members who already have active paid access open the room directly; visitors without an active paid session are redirected to /?room=my-team to sign in with their Ethereum wallet and unlock access before entering the room."
+            "text": "Paste any Ethereum wallet address (0x...) on the home page to place a direct 1-on-1 voice call into a private room, or share any public room URL such as /public/my-team. Members with active paid access open the room directly; new visitors are redirected to /?room=my-team to sign in with their wallet and unlock access."
           }
         },
         {
@@ -76,15 +76,25 @@
 {% block chat_content %}
 <section class="{{ css["chat-page"] }}">
     <div class="{{ css.chat }}">
+        <div class="{{ css["chat__brand"] }}">
+            <img
+                src="/static/img/chat/logo-badge-128.webp"
+                width="44"
+                height="44"
+                alt="ErDmKo Chat"
+                class="{{ css["chat__brand-logo"] }}"
+            />
+            <span class="{{ css["chat__brand-name"] }}">ErDmKo Chat</span>
+        </div>
         <ul class="{{ css.chat__badges }}" aria-label="Highlights">
             <li class="{{ css.chat__badge }}">No Phone or SIM</li>
             <li class="{{ css.chat__badge }}">No Bank Cards — Pay in ETH</li>
+            <li class="{{ css.chat__badge }}">1-on-1 Wallet Calls</li>
             <li class="{{ css.chat__badge }}">Nothing to Install</li>
-            <li class="{{ css.chat__badge }}">WebRTC Opus Voice</li>
         </ul>
         <h1 class="{{ css.chat__title }}">Voice &amp; Text Chat Rooms — Powered by Your Ethereum Wallet</h1>
         <p class="{{ css.chat__lead }}">
-            Talk over low-latency WebRTC Opus voice, message in real time, and share files directly in your browser. Skip phone numbers, SMS codes, app stores, and bank card blocks — sign in with a free off-chain wallet signature and unlock <strong>{{ payment_access_duration_display }}</strong> across every room for <strong>{{ payment_amount_display }}</strong> on <strong>{{ payment_chain_name }}</strong>.
+            Place direct 1-on-1 voice calls by wallet address, join live browser voice rooms, and share files with zero installs. Skip phone numbers, SMS codes, app stores, and bank card blocks — sign in with a free off-chain wallet signature and unlock <strong>{{ payment_access_duration_display }}</strong> across every room for <strong>{{ payment_amount_display }}</strong> on <strong>{{ payment_chain_name }}</strong>.
         </p>
 
         <div class="{{ css["chat__cta-card"] }}">
@@ -178,8 +188,9 @@
 
         <h2>Built for Fast Calls &amp; File Sharing</h2>
         <ul>
+            <li><strong>Direct 1-on-1 Wallet Calls:</strong> Call any Ethereum wallet address (<code>0x...</code>) directly from the home page to open a private 1-on-1 room with automatic voice join.</li>
             <li><strong>Shareable Room URLs:</strong> Every path under <code>/public/{room}</code> is an independent voice and text room you can bookmark or send to teammates.</li>
-            <li><strong>Low-Latency WebRTC Opus Voice:</strong> Clear browser voice channels backed by a lightweight Rust &amp; GStreamer media pipeline.</li>
+            <li><strong>Low-Latency Browser Voice:</strong> Clear WebRTC voice channels backed by a lightweight Rust &amp; GStreamer media pipeline.</li>
             <li><strong>Chunked File Transfers:</strong> Stream messages and file attachments with live upload/download progress over binary Protobuf WebSockets.</li>
             <li><strong>Persistent Wallet Nicknames:</strong> Reserve one unique lowercase nickname tied to your Ethereum wallet across every room.</li>
         </ul>
@@ -190,8 +201,8 @@
             <p class="{{ css["chat__card-body"] }}">No. Everything runs directly in a modern desktop or mobile browser with nothing to install from an app store. Your identity is an Ethereum wallet verified with a free off-chain SIWE signature, and access is unlocked with a single on-chain ETH transfer rather than a bank card or recurring subscription.</p>
         </div>
         <div class="{{ css.chat__message }}">
-            <h3>How do I invite people to a room?</h3>
-            <p class="{{ css["chat__card-body"] }}">Share any room URL such as <code>/public/my-team</code>. Members who already have active paid access open the room directly; visitors without an active paid session are redirected to <code>/?room=my-team</code> to sign in with their Ethereum wallet and unlock access before entering the room.</p>
+            <h3>How do I call someone or invite people to a room?</h3>
+            <p class="{{ css["chat__card-body"] }}">Paste any Ethereum wallet address (<code>0x...</code>) on the home page to place a direct 1-on-1 voice call into a private room, or share any public room URL such as <code>/public/my-team</code>. Members with active paid access open the room directly; new visitors are redirected to <code>/?room=my-team</code> to sign in with their wallet and unlock access.</p>
         </div>
         <div class="{{ css.chat__message }}">
             <h3>Are messages and voice calls end-to-end encrypted?</h3>

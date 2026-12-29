@@ -314,7 +314,16 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     assert!(html.contains("not end-to-end encrypted"));
     assert!(html.contains("not a privacy or room-access guarantee"));
     assert!(html.contains("<meta property=\"og:site_name\" content=\"ErDmKo Chat\"/>"));
+    assert!(
+        html.contains("<meta property=\"og:image\" content=\"https://chat.erdmko.dev/static/img/chat/og-card.jpg\"/>")
+    );
+    assert!(html.contains(
+        "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/static/img/chat/favicon.svg\"/>"
+    ));
+    assert!(html.contains("<link rel=\"manifest\" href=\"/static/chat.webmanifest\"/>"));
     assert!(!html.contains("To home page"));
+    assert!(!html.contains("avatar@2x.jpg"));
+    assert!(!html.contains("Opus"));
     assert!(
         html.contains("<meta name=\"robots\" content=\"index, follow, max-image-preview:large\"/>")
     );
@@ -340,12 +349,24 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     let ld_json: serde_json::Value =
         serde_json::from_str(html[ld_start..ld_end].trim()).expect("JSON-LD must be valid JSON");
     let graph = ld_json["@graph"].as_array().expect("@graph array");
-    let web_app = &graph[0];
+    let web_site = &graph[0];
+    assert_eq!(web_site["@type"], "WebSite");
+    assert_eq!(web_site["name"], "ErDmKo Chat");
+    assert_eq!(web_site["url"], "https://chat.erdmko.dev/");
+    let web_app = &graph[1];
     assert_eq!(web_app["@type"], "WebApplication");
     assert_eq!(web_app["url"], "https://chat.erdmko.dev/");
-    assert_eq!(web_app["offers"]["price"], "0.002");
-    assert_eq!(web_app["offers"]["priceCurrency"], "ETH");
-    let faq = &graph[1];
+    assert_eq!(
+        web_app["image"],
+        "https://chat.erdmko.dev/static/img/chat/og-card.jpg"
+    );
+    assert!(
+        web_app["description"]
+            .as_str()
+            .unwrap()
+            .contains("0.002 ETH on Sepolia Testnet for 7 days")
+    );
+    let faq = &graph[2];
     assert_eq!(faq["@type"], "FAQPage");
     assert_eq!(faq["mainEntity"].as_array().unwrap().len(), 4);
 
@@ -568,4 +589,108 @@ async fn private_room_http_acl_renders_peer_header_for_members_and_403_html_for_
     )
     .await;
     assert_eq!(public_via_private_resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[actix_web::test]
+async fn head_requests_return_headers_only_with_empty_body() {
+    let (templates, css) = load_test_templates_and_css();
+    let base_ctx = helpers::setup_ctx();
+    let app_ctx = web::Data::new(crate::app::AppCtx {
+        static_path: PathBuf::new(),
+        pool: base_ctx.pool.clone(),
+        css,
+    });
+
+    let app = test::init_service(
+        App::new()
+            .app_data(app_ctx)
+            .app_data(templates)
+            .service(crate::pages::robots_txt_handler)
+            .service(crate::pages::sitemap_xml_handler)
+            .service(
+                web::scope("")
+                    .guard(crate::pages::chat_host_guard())
+                    .service(chat_landing_page_handler)
+                    .service(chat_private_room_page_handler)
+                    .service(chat_room_page_handler),
+            )
+            .service(
+                web::scope("")
+                    .guard(crate::pages::apex_host_guard())
+                    .service(crate::pages::main_page_handler)
+                    .service(legacy_chat_landing_redirect_handler),
+            ),
+    )
+    .await;
+
+    for (host, uri, expected_ct) in [
+        ("chat.erdmko.dev", "/", "text/html; charset=utf-8"),
+        (
+            "chat.erdmko.dev",
+            "/robots.txt",
+            "text/plain; charset=utf-8",
+        ),
+        (
+            "chat.erdmko.dev",
+            "/sitemap.xml",
+            "application/xml; charset=utf-8",
+        ),
+        ("erdmko.dev", "/", "text/html; charset=utf-8"),
+        ("erdmko.dev", "/robots.txt", "text/plain; charset=utf-8"),
+        (
+            "erdmko.dev",
+            "/sitemap.xml",
+            "application/xml; charset=utf-8",
+        ),
+    ] {
+        let resp = test::call_service(
+            &app,
+            test::TestRequest::with_uri(uri)
+                .method(actix_web::http::Method::HEAD)
+                .insert_header((header::HOST, host))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK, "HEAD {host}{uri}");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            expected_ct,
+            "HEAD {host}{uri} Content-Type"
+        );
+        assert!(
+            test::read_body(resp).await.is_empty(),
+            "HEAD {host}{uri} must return empty body"
+        );
+    }
+
+    // Redirects on HEAD also return status + Location header with empty body
+    let legacy_head = test::call_service(
+        &app,
+        test::TestRequest::with_uri("/chat?room=general")
+            .method(actix_web::http::Method::HEAD)
+            .insert_header((header::HOST, "erdmko.dev"))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(legacy_head.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        legacy_head.headers().get(header::LOCATION).unwrap(),
+        "https://chat.erdmko.dev/?room=general"
+    );
+    assert!(test::read_body(legacy_head).await.is_empty());
+
+    let room_head = test::call_service(
+        &app,
+        test::TestRequest::with_uri("/public/general")
+            .method(actix_web::http::Method::HEAD)
+            .insert_header((header::HOST, "chat.erdmko.dev"))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(room_head.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        room_head.headers().get(header::LOCATION).unwrap(),
+        "/?room=general"
+    );
+    assert!(test::read_body(room_head).await.is_empty());
 }

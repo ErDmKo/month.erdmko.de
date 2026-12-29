@@ -1,4 +1,8 @@
-use actix_web::{HttpRequest, HttpResponse, Result, error, http::StatusCode, web};
+use actix_web::{
+    HttpRequest, HttpResponse, Result, error,
+    http::{Method, StatusCode},
+    web,
+};
 use log::error;
 use std::sync::{Arc, RwLock};
 use tera::{Context, Tera};
@@ -21,6 +25,11 @@ pub async fn render_with_status(
     template: &str,
     ctx: &Context,
 ) -> Result<HttpResponse> {
+    if req.method() == Method::HEAD {
+        return Ok(HttpResponse::build(status)
+            .content_type("text/html; charset=utf-8")
+            .finish());
+    }
     let tera_data: Option<&Arc<RwLock<Tera>>> = req.app_data();
     let app_ctx: Option<&web::Data<AppCtx>> = req.app_data();
     if let (Some(eng), Some(app)) = (tera_data, app_ctx) {

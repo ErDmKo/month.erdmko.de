@@ -1,5 +1,5 @@
 use actix_web::http::{StatusCode, header};
-use actix_web::{Error, HttpRequest, HttpResponse, Result, get, web};
+use actix_web::{Error, HttpRequest, HttpResponse, Result, get, route, web};
 use actix_web_actors::ws;
 use log::warn;
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,7 @@ pub const PUBLIC_CHAT_ROOMS: &[FeaturedRoom] = &[
     FeaturedRoom {
         slug: "voice",
         title: "Voice Lounge",
-        description: "Low-latency WebRTC Opus voice channel for testing audio and group calls.",
+        description: "Low-latency browser voice channel for testing audio and group calls.",
     },
 ];
 
@@ -109,13 +109,13 @@ fn redirect_with_query(origin: &str, path: &str, query: &str) -> HttpResponse {
         .finish()
 }
 
-#[get("/chat")]
+#[route("/chat", method = "GET", method = "HEAD")]
 pub async fn legacy_chat_landing_redirect_handler(req: HttpRequest) -> HttpResponse {
     let origin = super::domains::chat_redirect_origin_for_req(&req);
     redirect_with_query(&origin, "/", req.query_string())
 }
 
-#[get("/chat/private/{room_id}")]
+#[route("/chat/private/{room_id}", method = "GET", method = "HEAD")]
 pub async fn legacy_chat_private_room_redirect_handler(
     req: HttpRequest,
     room_id: web::Path<String>,
@@ -125,7 +125,7 @@ pub async fn legacy_chat_private_room_redirect_handler(
     redirect_with_query(&origin, &format!("/private/{room}"), req.query_string())
 }
 
-#[get("/chat/{room_id}")]
+#[route("/chat/{room_id}", method = "GET", method = "HEAD")]
 pub async fn legacy_chat_room_redirect_handler(
     req: HttpRequest,
     room_id: web::Path<String>,
@@ -135,7 +135,7 @@ pub async fn legacy_chat_room_redirect_handler(
     redirect_with_query(&origin, &format!("/public/{room}"), req.query_string())
 }
 
-#[get("/")]
+#[route("/", method = "GET", method = "HEAD")]
 pub async fn chat_landing_page_handler(
     req: HttpRequest,
     query: web::Query<ChatLandingQuery>,
@@ -170,7 +170,7 @@ pub async fn chat_landing_page_handler(
     utils::render(req, "chat_landing.html", &ctx).await
 }
 
-#[get("/private/{room_id}")]
+#[route("/private/{room_id}", method = "GET", method = "HEAD")]
 pub async fn chat_private_room_page_handler(
     req: HttpRequest,
     room_id: web::Path<String>,
@@ -221,7 +221,7 @@ pub async fn chat_private_room_page_handler(
     utils::render(req, "chat.html", &ctx).await
 }
 
-#[get("/public/{room_id}")]
+#[route("/public/{room_id}", method = "GET", method = "HEAD")]
 pub async fn chat_room_page_handler(
     req: HttpRequest,
     room_id: web::Path<String>,
