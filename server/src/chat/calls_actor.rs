@@ -136,7 +136,12 @@ impl ChatWs {
         };
 
         // Target must have an active paid profile; otherwise report NOT_REGISTERED (invite hook).
-        let target_profile = match auth_db::get_wallet_profile(&conn, &target_wallet, now_unix) {
+        let target_profile = match auth_db::get_wallet_profile(
+            &conn,
+            &target_wallet,
+            now_unix,
+            self.access_duration_secs,
+        ) {
             Ok(profile) => profile,
             Err(err) => {
                 warn!(

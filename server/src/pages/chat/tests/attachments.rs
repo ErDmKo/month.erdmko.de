@@ -741,14 +741,15 @@ async fn direct_requests_fail_when_session_token_revoked_or_paid_access_expired(
 
     {
         let conn = ctx.pool.get().unwrap();
-        let past_ts = chrono::Utc::now().timestamp() - 10;
+        let expired_paid_at =
+            chrono::Utc::now().timestamp() - crate::auth::DEFAULT_ACCESS_DURATION_SECS - 10;
         conn.execute(
             format!(
-                "UPDATE {} SET access_until = ?1 WHERE wallet_address = ?2",
-                crate::auth::db::WALLET_PROFILES_TABLE
+                "UPDATE {} SET claimed_at = ?1 WHERE wallet_address = ?2",
+                crate::auth::db::CLAIMED_PAYMENTS_TABLE
             )
             .as_str(),
-            (past_ts, &wallet_alice),
+            (expired_paid_at, &wallet_alice),
         )
         .unwrap();
     }

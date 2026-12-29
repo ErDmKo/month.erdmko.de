@@ -95,7 +95,7 @@ pub(super) fn issue_test_session_cookie_with_nickname(
     if paid {
         let seq = TX_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tx_hash = format!("0x{seq:064x}");
-        crate::auth::db::record_payment_and_extend_access(
+        crate::auth::db::record_payment(
             &conn,
             wallet_address,
             &tx_hash,
@@ -106,8 +106,14 @@ pub(super) fn issue_test_session_cookie_with_nickname(
         .expect("test payment claim should succeed");
     }
     if let Some(nick) = nickname {
-        crate::auth::db::set_wallet_nickname(&conn, wallet_address, nick, now_unix)
-            .expect("test wallet nickname should be set");
+        crate::auth::db::set_wallet_nickname(
+            &conn,
+            wallet_address,
+            nick,
+            now_unix,
+            crate::auth::DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .expect("test wallet nickname should be set");
     }
     let session = crate::auth::db::create_session(
         &conn,

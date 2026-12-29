@@ -11,7 +11,7 @@ use super::{
     sanitize_room_slug,
 };
 use crate::auth::SESSION_COOKIE_NAME;
-use crate::auth::db::{create_session, record_payment_and_extend_access};
+use crate::auth::db::{create_session, record_payment};
 use crate::auth::payment::PaymentConfig;
 use crate::pages::{
     apex_host_guard, base64_page_handler, chat_host_guard, main_page_handler, month_page_handler,
@@ -385,7 +385,7 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     let now_unix = chrono::Utc::now().timestamp();
     let session = {
         let conn = app_ctx.pool.get().unwrap();
-        record_payment_and_extend_access(
+        record_payment(
             &conn,
             wallet,
             "0xabcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",

@@ -1512,8 +1512,22 @@ mod tests {
         let now_unix = chrono::Utc::now().timestamp();
 
         let mut conn = ctx.pool.get().expect("pool connection should be available");
-        crate::auth::db::set_wallet_nickname(&conn, alice, "alice", now_unix).unwrap();
-        crate::auth::db::set_wallet_nickname(&conn, bob, "bob", now_unix).unwrap();
+        crate::auth::db::set_wallet_nickname(
+            &conn,
+            alice,
+            "alice",
+            now_unix,
+            crate::auth::DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .unwrap();
+        crate::auth::db::set_wallet_nickname(
+            &conn,
+            bob,
+            "bob",
+            now_unix,
+            crate::auth::DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .unwrap();
 
         assert_eq!(
             check_room_access(&conn, "general", charlie).unwrap(),

@@ -87,13 +87,35 @@ pub fn init_auth_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             "CREATE TABLE IF NOT EXISTS {WALLET_PROFILES_TABLE} (
                 wallet_address TEXT PRIMARY KEY,
                 nickname TEXT UNIQUE,
-                access_until INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL
             )"
         )
         .as_str(),
         (),
     )?;
+
+    // Drop legacy derived `access_until` column if upgrading an existing database.
+    // Paid access is derived from `claimed_payments.claimed_at` + current `ACCESS_DURATION_SECS`.
+    let has_legacy_access_until = {
+        let mut stmt =
+            conn.prepare(format!("PRAGMA table_info({WALLET_PROFILES_TABLE})").as_str())?;
+        let mut rows = stmt.query(())?;
+        let mut found = false;
+        while let Some(row) = rows.next()? {
+            let col_name: String = row.get(1)?;
+            if col_name == "access_until" {
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+    if has_legacy_access_until {
+        conn.execute(
+            format!("ALTER TABLE {WALLET_PROFILES_TABLE} DROP COLUMN access_until").as_str(),
+            (),
+        )?;
+    }
 
     conn.execute(
         format!(
@@ -103,6 +125,15 @@ pub fn init_auth_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
                 amount_wei TEXT NOT NULL,
                 claimed_at INTEGER NOT NULL
             )"
+        )
+        .as_str(),
+        (),
+    )?;
+
+    conn.execute(
+        format!(
+            "CREATE INDEX IF NOT EXISTS idx_claimed_payments_wallet_claimed
+             ON {CLAIMED_PAYMENTS_TABLE}(wallet_address, claimed_at)"
         )
         .as_str(),
         (),
@@ -280,44 +311,84 @@ pub fn cleanup_expired_auth_records(
     Ok((deleted_nonces, deleted_sessions))
 }
 
-/// Fetch a wallet's profile (nickname + paid access expiration). Returns default unpaid profile if not yet registered.
+fn compute_access_until(
+    claimed_timestamps: impl IntoIterator<Item = i64>,
+    access_duration_secs: i64,
+) -> i64 {
+    if access_duration_secs <= 0 {
+        return 0;
+    }
+    claimed_timestamps
+        .into_iter()
+        .fold(0_i64, |acc, claimed_at| {
+            acc.max(claimed_at).saturating_add(access_duration_secs)
+        })
+}
+
+/// Fetch a wallet's profile (nickname + dynamically derived paid access expiration).
+/// Paid access is computed from `claimed_payments.claimed_at` and `access_duration_secs`,
+/// never persisted as a stale pre-computed timestamp.
 pub fn get_wallet_profile(
     conn: &rusqlite::Connection,
     raw_wallet_address: &str,
     now_unix: i64,
+    access_duration_secs: i64,
 ) -> AuthResult<WalletProfile> {
     let wallet_address = normalize_wallet_address(raw_wallet_address)?;
 
-    let row: Option<(Option<String>, i64)> = conn
+    let nickname: Option<String> = conn
         .query_row(
             format!(
-                "SELECT nickname, access_until
+                "SELECT nickname
                  FROM {WALLET_PROFILES_TABLE}
                  WHERE wallet_address = ?1"
             )
             .as_str(),
             (&wallet_address,),
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )
         .optional()
-        .map_err(|err| {
-            AuthError::internal("Failed to query wallet profile.", format!("{err:?}"))
-        })?;
+        .map_err(|err| AuthError::internal("Failed to query wallet profile.", format!("{err:?}")))?
+        .flatten();
 
-    match row {
-        Some((nickname, access_until)) => Ok(WalletProfile {
-            wallet_address,
-            nickname,
-            access_until,
-            has_active_access: access_until > now_unix,
-        }),
-        None => Ok(WalletProfile {
-            wallet_address,
-            nickname: None,
-            access_until: 0,
-            has_active_access: false,
-        }),
-    }
+    let claimed_timestamps: Vec<i64> = {
+        let mut stmt = conn
+            .prepare(
+                format!(
+                    "SELECT claimed_at
+                     FROM {CLAIMED_PAYMENTS_TABLE}
+                     WHERE wallet_address = ?1
+                     ORDER BY claimed_at ASC"
+                )
+                .as_str(),
+            )
+            .map_err(|err| {
+                AuthError::internal(
+                    "Failed to prepare claimed payments query.",
+                    format!("{err:?}"),
+                )
+            })?;
+        let rows = stmt
+            .query_map((&wallet_address,), |r| r.get::<_, i64>(0))
+            .map_err(|err| {
+                AuthError::internal("Failed to query claimed payments.", format!("{err:?}"))
+            })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|err| {
+                AuthError::internal("Failed to decode claimed payment row.", format!("{err:?}"))
+            })?);
+        }
+        out
+    };
+
+    let access_until = compute_access_until(claimed_timestamps, access_duration_secs);
+    Ok(WalletProfile {
+        wallet_address,
+        nickname,
+        access_until,
+        has_active_access: access_until > 0 && access_until > now_unix,
+    })
 }
 
 /// Assign or update a wallet's unique normalized ASCII nickname (`[a-z0-9_-]{1,32}`).
@@ -327,6 +398,7 @@ pub fn set_wallet_nickname(
     raw_wallet_address: &str,
     raw_nickname: &str,
     now_unix: i64,
+    access_duration_secs: i64,
 ) -> AuthResult<WalletProfile> {
     let wallet_address = normalize_wallet_address(raw_wallet_address)?;
     let nickname = validate_ascii_nickname(raw_nickname)?;
@@ -358,8 +430,8 @@ pub fn set_wallet_nickname(
 
     conn.execute(
         format!(
-            "INSERT INTO {WALLET_PROFILES_TABLE} (wallet_address, nickname, access_until, updated_at)
-             VALUES (?1, ?2, 0, ?3)
+            "INSERT INTO {WALLET_PROFILES_TABLE} (wallet_address, nickname, updated_at)
+             VALUES (?1, ?2, ?3)
              ON CONFLICT(wallet_address) DO UPDATE SET
                 nickname = excluded.nickname,
                 updated_at = excluded.updated_at"
@@ -369,7 +441,7 @@ pub fn set_wallet_nickname(
     )
     .map_err(|err| AuthError::internal("Failed to update wallet nickname.", format!("{err:?}")))?;
 
-    get_wallet_profile(conn, &wallet_address, now_unix)
+    get_wallet_profile(conn, &wallet_address, now_unix, access_duration_secs)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,11 +451,11 @@ pub enum ClaimPaymentDbError {
     Internal { message: String, details: String },
 }
 
-/// Atomically validate/assign optional nickname, record `tx_hash` in `claimed_payments`,
-/// and extend `wallet_profiles.access_until` in a single SQLite transaction.
+/// Atomically validate/assign optional nickname and record `tx_hash` with its `claimed_at`
+/// payment timestamp in `claimed_payments` within a single SQLite transaction.
 ///
 /// - If `tx_hash` was already claimed by the same `wallet_address` (e.g., lost HTTP response retry),
-///   returns the existing `WalletProfile` idempotently without extending `access_until` or mutating `nickname` again.
+///   returns the existing `WalletProfile` idempotently without recording another payment or mutating `nickname` again.
 /// - If `tx_hash` was already claimed by a different wallet, rejects with `ClaimPaymentDbError::InvalidTransaction`.
 /// - If `raw_nickname` is owned by another wallet, rejects with `ClaimPaymentDbError::NicknameTaken` and leaves `tx_hash` unclaimed.
 pub fn claim_payment_atomically(
@@ -444,12 +516,12 @@ pub fn claim_payment_atomically(
 
     if let Some(claimed_by) = existing_claim_wallet {
         if claimed_by == wallet_address {
-            return get_wallet_profile(&tx, &wallet_address, now_unix).map_err(|err| {
-                ClaimPaymentDbError::Internal {
+            return get_wallet_profile(&tx, &wallet_address, now_unix, duration_secs).map_err(
+                |err| ClaimPaymentDbError::Internal {
                     message: err.message().to_string(),
                     details: err.details().unwrap_or_default().to_string(),
-                }
-            });
+                },
+            );
         }
         return Err(ClaimPaymentDbError::InvalidTransaction(
             "This transaction hash has already been claimed.".to_string(),
@@ -499,34 +571,17 @@ pub fn claim_payment_atomically(
     if let Some(ref nick) = nickname {
         tx.execute(
             format!(
-                "INSERT INTO {WALLET_PROFILES_TABLE} (wallet_address, nickname, access_until, updated_at)
-                 VALUES (?1, ?2, ?3 + ?4, ?3)
+                "INSERT INTO {WALLET_PROFILES_TABLE} (wallet_address, nickname, updated_at)
+                 VALUES (?1, ?2, ?3)
                  ON CONFLICT(wallet_address) DO UPDATE SET
                     nickname = excluded.nickname,
-                    access_until = MAX({WALLET_PROFILES_TABLE}.access_until, ?3) + ?4,
-                    updated_at = ?3"
+                    updated_at = excluded.updated_at"
             )
             .as_str(),
-            (&wallet_address, nick, now_unix, duration_secs),
+            (&wallet_address, nick, now_unix),
         )
         .map_err(|err| ClaimPaymentDbError::Internal {
             message: "Failed to activate wallet profile and nickname.".to_string(),
-            details: format!("{err:?}"),
-        })?;
-    } else {
-        tx.execute(
-            format!(
-                "INSERT INTO {WALLET_PROFILES_TABLE} (wallet_address, nickname, access_until, updated_at)
-                 VALUES (?1, NULL, ?2 + ?3, ?2)
-                 ON CONFLICT(wallet_address) DO UPDATE SET
-                    access_until = MAX({WALLET_PROFILES_TABLE}.access_until, ?2) + ?3,
-                    updated_at = ?2"
-            )
-            .as_str(),
-            (&wallet_address, now_unix, duration_secs),
-        )
-        .map_err(|err| ClaimPaymentDbError::Internal {
-            message: "Failed to extend wallet access.".to_string(),
             details: format!("{err:?}"),
         })?;
     }
@@ -536,7 +591,7 @@ pub fn claim_payment_atomically(
         details: format!("{err:?}"),
     })?;
 
-    get_wallet_profile(conn, &wallet_address, now_unix).map_err(|err| {
+    get_wallet_profile(conn, &wallet_address, now_unix, duration_secs).map_err(|err| {
         ClaimPaymentDbError::Internal {
             message: err.message().to_string(),
             details: err.details().unwrap_or_default().to_string(),
@@ -544,10 +599,9 @@ pub fn claim_payment_atomically(
     })
 }
 
-/// Record a verified ETH payment transaction hash and extend the wallet's `access_until`
-/// by `duration_secs` (stacking on top of `MAX(access_until, now_unix)`).
+/// Record a verified ETH payment transaction hash and its payment timestamp (`claimed_at`).
 /// Rejects replayed `tx_hash` values with `PAYMENT_ALREADY_CLAIMED`.
-pub fn record_payment_and_extend_access(
+pub fn record_payment(
     conn: &rusqlite::Connection,
     raw_wallet_address: &str,
     raw_tx_hash: &str,
@@ -565,11 +619,7 @@ pub fn record_payment_and_extend_access(
         return Err(AuthError::validation("amount_wei is required"));
     }
 
-    let tx = conn.unchecked_transaction().map_err(|err| {
-        AuthError::internal("Failed to start payment transaction.", format!("{err:?}"))
-    })?;
-
-    let inserted = tx
+    let inserted = conn
         .execute(
             format!(
                 "INSERT OR IGNORE INTO {CLAIMED_PAYMENTS_TABLE} (tx_hash, wallet_address, amount_wei, claimed_at)
@@ -587,24 +637,7 @@ pub fn record_payment_and_extend_access(
         ));
     }
 
-    tx.execute(
-        format!(
-            "INSERT INTO {WALLET_PROFILES_TABLE} (wallet_address, nickname, access_until, updated_at)
-             VALUES (?1, NULL, ?2 + ?3, ?2)
-             ON CONFLICT(wallet_address) DO UPDATE SET
-                access_until = MAX({WALLET_PROFILES_TABLE}.access_until, ?2) + ?3,
-                updated_at = ?2"
-        )
-        .as_str(),
-        (&wallet_address, now_unix, duration_secs),
-    )
-    .map_err(|err| AuthError::internal("Failed to extend wallet access.", format!("{err:?}")))?;
-
-    tx.commit().map_err(|err| {
-        AuthError::internal("Failed to commit payment transaction.", format!("{err:?}"))
-    })?;
-
-    get_wallet_profile(conn, &wallet_address, now_unix)
+    get_wallet_profile(conn, &wallet_address, now_unix, duration_secs)
 }
 
 #[cfg(test)]
@@ -728,32 +761,56 @@ mod tests {
         let conn = setup_conn();
         let now = 1_700_000_000;
 
-        let profile = set_wallet_nickname(&conn, ALICE_WALLET_MIXED, "alice", now)
-            .expect("Alice should claim nickname");
+        let profile = set_wallet_nickname(
+            &conn,
+            ALICE_WALLET_MIXED,
+            "alice",
+            now,
+            DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .expect("Alice should claim nickname");
         assert_eq!(profile.nickname.as_deref(), Some("alice"));
         assert!(!profile.has_active_access);
 
         // Bob cannot claim "alice"
-        let bob_err = set_wallet_nickname(&conn, BOB_WALLET_MIXED, "alice", now + 1)
-            .expect_err("Bob must not claim Alice's nickname");
+        let bob_err = set_wallet_nickname(
+            &conn,
+            BOB_WALLET_MIXED,
+            "alice",
+            now + 1,
+            DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .expect_err("Bob must not claim Alice's nickname");
         assert_eq!(bob_err.code(), "NICKNAME_TAKEN");
 
         // Alice can re-save or change her own nickname, freeing "alice"
-        let updated = set_wallet_nickname(&conn, ALICE_WALLET_MIXED, "alice_new", now + 2)
-            .expect("Alice can change nickname");
+        let updated = set_wallet_nickname(
+            &conn,
+            ALICE_WALLET_MIXED,
+            "alice_new",
+            now + 2,
+            DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .expect("Alice can change nickname");
         assert_eq!(updated.nickname.as_deref(), Some("alice_new"));
 
-        let bob_claimed = set_wallet_nickname(&conn, BOB_WALLET_MIXED, "alice", now + 3)
-            .expect("Bob can claim 'alice' once released");
+        let bob_claimed = set_wallet_nickname(
+            &conn,
+            BOB_WALLET_MIXED,
+            "alice",
+            now + 3,
+            DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .expect("Bob can claim 'alice' once released");
         assert_eq!(bob_claimed.nickname.as_deref(), Some("alice"));
     }
 
     #[test]
-    fn payment_extends_access_stacks_duration_and_rejects_replay() {
+    fn payment_derives_access_stacks_duration_and_rejects_replay() {
         let conn = setup_conn();
         let now = 1_700_000_000;
 
-        let p1 = record_payment_and_extend_access(
+        let p1 = record_payment(
             &conn,
             ALICE_WALLET_MIXED,
             SAMPLE_TX_1,
@@ -766,7 +823,7 @@ mod tests {
         assert_eq!(p1.access_until, now + DEFAULT_ACCESS_DURATION_SECS);
 
         // Replaying the same tx_hash is rejected
-        let replay = record_payment_and_extend_access(
+        let replay = record_payment(
             &conn,
             BOB_WALLET_MIXED,
             SAMPLE_TX_1,
@@ -778,7 +835,7 @@ mod tests {
         assert_eq!(replay.code(), "PAYMENT_ALREADY_CLAIMED");
 
         // Second distinct payment while access is still active stacks on top of current access_until
-        let p2 = record_payment_and_extend_access(
+        let p2 = record_payment(
             &conn,
             ALICE_WALLET_MIXED,
             SAMPLE_TX_2,
@@ -791,13 +848,155 @@ mod tests {
     }
 
     #[test]
+    fn access_is_derived_from_payment_timestamp_and_current_duration() {
+        let conn = setup_conn();
+        let paid_at = 1_794_666_533;
+        let now_45_days_later = paid_at + 45 * 86_400;
+        let thirty_days = 30 * 86_400;
+
+        record_payment(
+            &conn,
+            ALICE_WALLET_MIXED,
+            SAMPLE_TX_1,
+            "1000000000000000",
+            paid_at,
+            thirty_days,
+        )
+        .expect("payment should be recorded");
+
+        // Under 30-day policy, payment made 45 days ago is expired
+        let expired_profile =
+            get_wallet_profile(&conn, ALICE_WALLET_MIXED, now_45_days_later, thirty_days)
+                .expect("profile query should succeed");
+        assert_eq!(expired_profile.access_until, paid_at + thirty_days);
+        assert!(!expired_profile.has_active_access);
+
+        // Switching server policy to 5 years immediately activates access without touching the DB
+        let extended_profile = get_wallet_profile(
+            &conn,
+            ALICE_WALLET_MIXED,
+            now_45_days_later,
+            DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .expect("profile query should succeed");
+        assert_eq!(
+            extended_profile.access_until,
+            paid_at + DEFAULT_ACCESS_DURATION_SECS
+        );
+        assert!(extended_profile.has_active_access);
+
+        // A second payment after expiry starts from the second payment timestamp rather than stacking on the expired window
+        let second_paid_at = paid_at + 40 * 86_400;
+        record_payment(
+            &conn,
+            ALICE_WALLET_MIXED,
+            SAMPLE_TX_2,
+            "1000000000000000",
+            second_paid_at,
+            thirty_days,
+        )
+        .expect("second payment should be recorded");
+        let renewed_profile =
+            get_wallet_profile(&conn, ALICE_WALLET_MIXED, now_45_days_later, thirty_days)
+                .expect("profile query should succeed");
+        assert_eq!(renewed_profile.access_until, second_paid_at + thirty_days);
+        assert!(renewed_profile.has_active_access);
+    }
+
+    #[test]
+    fn init_auth_schema_drops_legacy_access_until_column_and_preserves_data() {
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory sqlite should open");
+        let paid_at = 1_794_666_533;
+        let stale_access_until = paid_at + 30 * 86_400;
+        let now_45_days_later = paid_at + 45 * 86_400;
+
+        conn.execute(
+            format!(
+                "CREATE TABLE {WALLET_PROFILES_TABLE} (
+                    wallet_address TEXT PRIMARY KEY,
+                    nickname TEXT UNIQUE,
+                    access_until INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL
+                )"
+            )
+            .as_str(),
+            (),
+        )
+        .unwrap();
+        conn.execute(
+            format!(
+                "CREATE TABLE {CLAIMED_PAYMENTS_TABLE} (
+                    tx_hash TEXT PRIMARY KEY,
+                    wallet_address TEXT NOT NULL,
+                    amount_wei TEXT NOT NULL,
+                    claimed_at INTEGER NOT NULL
+                )"
+            )
+            .as_str(),
+            (),
+        )
+        .unwrap();
+        conn.execute(
+            format!(
+                "INSERT INTO {WALLET_PROFILES_TABLE} (wallet_address, nickname, access_until, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)"
+            )
+            .as_str(),
+            (ALICE_WALLET_LOWER, "erdmko", stale_access_until, paid_at),
+        )
+        .unwrap();
+        conn.execute(
+            format!(
+                "INSERT INTO {CLAIMED_PAYMENTS_TABLE} (tx_hash, wallet_address, amount_wei, claimed_at)
+                 VALUES (?1, ?2, ?3, ?4)"
+            )
+            .as_str(),
+            (SAMPLE_TX_1, ALICE_WALLET_LOWER, "1000000000000000", paid_at),
+        )
+        .unwrap();
+
+        init_auth_schema(&conn).expect("schema migration should succeed");
+
+        let mut stmt = conn
+            .prepare(format!("PRAGMA table_info({WALLET_PROFILES_TABLE})").as_str())
+            .unwrap();
+        let cols: Vec<String> = stmt
+            .query_map((), |r| r.get::<_, String>(1))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert!(
+            !cols.iter().any(|c| c == "access_until"),
+            "legacy access_until column must be dropped, got {cols:?}"
+        );
+
+        let profile = get_wallet_profile(
+            &conn,
+            ALICE_WALLET_LOWER,
+            now_45_days_later,
+            DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .expect("migrated profile should load");
+        assert_eq!(profile.nickname.as_deref(), Some("erdmko"));
+        assert_eq!(profile.access_until, paid_at + DEFAULT_ACCESS_DURATION_SECS);
+        assert!(profile.has_active_access);
+    }
+
+    #[test]
     fn claim_payment_atomically_rolls_back_on_nickname_conflict_and_fault_and_is_idempotent_for_same_wallet()
      {
         let conn = setup_conn();
         let now = 1_700_000_000;
 
         // Alice registers nickname "alice"
-        set_wallet_nickname(&conn, ALICE_WALLET_MIXED, "alice", now).unwrap();
+        set_wallet_nickname(
+            &conn,
+            ALICE_WALLET_MIXED,
+            "alice",
+            now,
+            DEFAULT_ACCESS_DURATION_SECS,
+        )
+        .unwrap();
 
         // 1. Bob attempts to claim SAMPLE_TX_1 with taken nickname "alice" -> NicknameTaken, tx_hash NOT consumed
         let nick_conflict = claim_payment_atomically(

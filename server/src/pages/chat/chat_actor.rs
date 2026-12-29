@@ -34,6 +34,7 @@ pub(crate) struct ChatWs {
     pub(crate) app_ctx: web::Data<AppCtx>,
     pub(crate) sender_id: String,
     pub(crate) session_token: String,
+    pub(crate) access_duration_secs: i64,
     pub(crate) session: ChatSessionState,
     pub(crate) joined_rooms: HashSet<i64>,
     pub(crate) join_seq: u64,
@@ -64,8 +65,13 @@ impl ChatWs {
         if wallet != self.sender_id {
             return Err(("UNAUTHORIZED", "Session wallet mismatch."));
         }
-        let profile = crate::auth::db::get_wallet_profile(conn, &self.sender_id, now_unix)
-            .map_err(|_| ("INTERNAL", "Failed to query wallet profile."))?;
+        let profile = crate::auth::db::get_wallet_profile(
+            conn,
+            &self.sender_id,
+            now_unix,
+            self.access_duration_secs,
+        )
+        .map_err(|_| ("INTERNAL", "Failed to query wallet profile."))?;
         if !profile.has_active_access {
             return Err((
                 "PAYMENT_REQUIRED",

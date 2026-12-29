@@ -69,13 +69,23 @@ fn sanitize_room_slug(raw: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
+fn resolve_access_duration_secs(req: &HttpRequest) -> i64 {
+    crate::pages::auth::resolve_payment_config(
+        req.app_data::<web::Data<crate::auth::payment::PaymentConfig>>()
+            .cloned(),
+    )
+    .access_duration_secs
+}
+
 fn resolve_active_paid_wallet(req: &HttpRequest) -> Option<String> {
     let app_ctx = req.app_data::<web::Data<AppCtx>>()?;
     let token = crate::pages::auth::extract_session_token(req)?;
     let conn = app_ctx.pool.get().ok()?;
     let now_unix = chrono::Utc::now().timestamp();
+    let access_duration_secs = resolve_access_duration_secs(req);
     let wallet = crate::auth::db::get_valid_session_wallet(&conn, &token, now_unix).ok()??;
-    let profile = crate::auth::db::get_wallet_profile(&conn, &wallet, now_unix).ok()?;
+    let profile =
+        crate::auth::db::get_wallet_profile(&conn, &wallet, now_unix, access_duration_secs).ok()?;
     if profile.has_active_access {
         Some(wallet)
     } else {
@@ -332,7 +342,13 @@ pub async fn chat_ws_page_handler(
         }
     };
 
-    let profile = match crate::auth::db::get_wallet_profile(&conn, &sender_id, now_unix) {
+    let access_duration_secs = resolve_access_duration_secs(&req);
+    let profile = match crate::auth::db::get_wallet_profile(
+        &conn,
+        &sender_id,
+        now_unix,
+        access_duration_secs,
+    ) {
         Ok(profile) => profile,
         Err(err) => {
             warn!(
@@ -363,6 +379,7 @@ pub async fn chat_ws_page_handler(
             app_ctx,
             sender_id,
             session_token,
+            access_duration_secs,
             session: ChatSessionState::new(),
             joined_rooms: std::collections::HashSet::new(),
             join_seq: 0,

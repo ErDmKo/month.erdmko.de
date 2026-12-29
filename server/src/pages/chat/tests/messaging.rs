@@ -461,14 +461,15 @@ async fn unpaid_wallet_is_rejected_on_upgrade_and_join_with_payment_required() {
     let expired_access_cookie = issue_test_session_cookie(&ctx, &expired_access_wallet, true);
     {
         let conn = ctx.pool.get().unwrap();
-        let past_ts = chrono::Utc::now().timestamp() - 10;
+        let expired_paid_at =
+            chrono::Utc::now().timestamp() - crate::auth::DEFAULT_ACCESS_DURATION_SECS - 10;
         conn.execute(
             format!(
-                "UPDATE {} SET access_until = ?1 WHERE wallet_address = ?2",
-                crate::auth::db::WALLET_PROFILES_TABLE
+                "UPDATE {} SET claimed_at = ?1 WHERE wallet_address = ?2",
+                crate::auth::db::CLAIMED_PAYMENTS_TABLE
             )
             .as_str(),
-            (past_ts, &expired_access_wallet),
+            (expired_paid_at, &expired_access_wallet),
         )
         .unwrap();
     }
@@ -498,14 +499,15 @@ async fn unpaid_wallet_is_rejected_on_upgrade_and_join_with_payment_required() {
 
     {
         let conn = ctx.pool.get().unwrap();
-        let past_ts = chrono::Utc::now().timestamp() - 10;
+        let expired_paid_at =
+            chrono::Utc::now().timestamp() - crate::auth::DEFAULT_ACCESS_DURATION_SECS - 10;
         conn.execute(
             format!(
-                "UPDATE {} SET access_until = ?1 WHERE wallet_address = ?2",
-                crate::auth::db::WALLET_PROFILES_TABLE
+                "UPDATE {} SET claimed_at = ?1 WHERE wallet_address = ?2",
+                crate::auth::db::CLAIMED_PAYMENTS_TABLE
             )
             .as_str(),
-            (past_ts, &expiring_wallet),
+            (expired_paid_at, &expiring_wallet),
         )
         .unwrap();
     }
@@ -999,14 +1001,15 @@ async fn session_revocation_and_access_expiry_revoke_broadcasts_and_close_socket
     let wallet_charlie = wallet_for_addr(addr, "charlie");
     {
         let conn = ctx.pool.get().unwrap();
-        let past_ts = chrono::Utc::now().timestamp() - 5;
+        let expired_paid_at =
+            chrono::Utc::now().timestamp() - crate::auth::DEFAULT_ACCESS_DURATION_SECS - 5;
         conn.execute(
             format!(
-                "UPDATE {} SET access_until = ?1 WHERE wallet_address = ?2",
-                crate::auth::db::WALLET_PROFILES_TABLE
+                "UPDATE {} SET claimed_at = ?1 WHERE wallet_address = ?2",
+                crate::auth::db::CLAIMED_PAYMENTS_TABLE
             )
             .as_str(),
-            (past_ts, &wallet_charlie),
+            (expired_paid_at, &wallet_charlie),
         )
         .unwrap();
     }

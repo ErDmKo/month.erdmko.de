@@ -254,6 +254,7 @@ pub async fn post_auth_verify_handler(
     };
     let config = resolve_payment_config(payment_cfg);
     let expected_chain_id = config.chain_id;
+    let access_duration_secs = config.access_duration_secs;
     let pool = app_ctx.pool.clone();
     let now_unix = Utc::now().timestamp();
 
@@ -270,7 +271,7 @@ pub async fn post_auth_verify_handler(
             now_unix,
         )?;
         let session = create_session(&conn, &verified.address, now_unix, SESSION_TTL_SECS)?;
-        let profile = get_wallet_profile(&conn, &verified.address, now_unix)?;
+        let profile = get_wallet_profile(&conn, &verified.address, now_unix, access_duration_secs)?;
         Ok::<_, AuthError>((session, profile))
     })
     .await;
@@ -303,6 +304,7 @@ pub async fn get_auth_session_handler(
     };
 
     let pool = app_ctx.pool.clone();
+    let access_duration_secs = config.access_duration_secs;
     let now_unix = Utc::now().timestamp();
 
     let result = web::block(move || {
@@ -312,7 +314,7 @@ pub async fn get_auth_session_handler(
         let Some(wallet_address) = get_valid_session_wallet(&conn, &token, now_unix)? else {
             return Ok(None);
         };
-        get_wallet_profile(&conn, &wallet_address, now_unix).map(Some)
+        get_wallet_profile(&conn, &wallet_address, now_unix, access_duration_secs).map(Some)
     })
     .await;
 
@@ -530,6 +532,7 @@ pub async fn post_auth_nickname_handler(
     };
 
     let raw_nickname = req_body.nickname;
+    let access_duration_secs = config.access_duration_secs;
     let pool = app_ctx.pool.clone();
     let now_unix = Utc::now().timestamp();
 
@@ -543,14 +546,20 @@ pub async fn post_auth_nickname_handler(
                 "Session is invalid or expired.",
             ));
         };
-        let profile = get_wallet_profile(&conn, &wallet_address, now_unix)?;
+        let profile = get_wallet_profile(&conn, &wallet_address, now_unix, access_duration_secs)?;
         if !profile.has_active_access {
             return Err(AuthError::unauthorized(
                 "PAYMENT_REQUIRED",
                 "Active paid access is required to update nickname.",
             ));
         }
-        set_wallet_nickname(&conn, &wallet_address, &raw_nickname, now_unix)
+        set_wallet_nickname(
+            &conn,
+            &wallet_address,
+            &raw_nickname,
+            now_unix,
+            access_duration_secs,
+        )
     })
     .await;
 
@@ -817,7 +826,14 @@ mod tests {
         let now_unix = Utc::now().timestamp();
         let (session, session_bob) = {
             let conn = ctx.pool.get().unwrap();
-            set_wallet_nickname(&conn, &wallet_bob, "taken_nick", now_unix).unwrap();
+            set_wallet_nickname(
+                &conn,
+                &wallet_bob,
+                "taken_nick",
+                now_unix,
+                crate::auth::DEFAULT_ACCESS_DURATION_SECS,
+            )
+            .unwrap();
             (
                 create_session(&conn, &wallet, now_unix, SESSION_TTL_SECS).unwrap(),
                 create_session(&conn, &wallet_bob, now_unix, SESSION_TTL_SECS).unwrap(),
