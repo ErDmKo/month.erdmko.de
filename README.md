@@ -45,7 +45,7 @@ ufw allow 50000:50100/udp
 ```
 
 The public site must use HTTPS for browser microphone access. Its reverse proxy
-must forward `/ws/chat/...` WebSocket upgrade connections without buffering or
+must forward `/ws/chat` WebSocket upgrade connections without buffering or
 an idle timeout that interrupts reconnects.
 
 After deployment, verify the selected settings and port publishing:

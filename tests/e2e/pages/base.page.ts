@@ -5,6 +5,7 @@ export interface IsolatedPageSession {
     readonly context: BrowserContext;
     readonly page: Page;
     readonly errors: string[];
+    openTab: () => Promise<Page>;
     close: () => Promise<void>;
 }
 
@@ -19,10 +20,16 @@ export async function createIsolatedPageSession(
     const page = await context.newPage();
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
+    const openTab = async (): Promise<Page> => {
+        const tab = await context.newPage();
+        tab.on('pageerror', (err) => errors.push(err.message));
+        return tab;
+    };
     return {
         context,
         page,
         errors,
+        openTab,
         close: () => context.close(),
     };
 }
@@ -46,6 +53,10 @@ export abstract class BasePage {
             waitUntil: 'load',
             timeout: PAGE_TIMEOUT_MS,
         });
+    }
+
+    async closePage(): Promise<void> {
+        await this.page.close();
     }
 
     currentUrl(): string {

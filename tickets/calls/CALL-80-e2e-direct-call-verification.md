@@ -1,7 +1,7 @@
 ---
 title: "Two-Browser E2E Verification for Direct 1-on-1 Calls and ACL"
 ticket: "CALL-80"
-status: "planned"
+status: "completed"
 draft: false
 weight: 80
 ---
@@ -57,7 +57,7 @@ Using isolated authenticated + paid browser contexts (Alice, Bob, Charlie) with 
 
 ## Tests and Acceptance
 
-- [ ] `tests/e2e/suites/page-object-enforcement.test.ts` passes (no raw selectors in test files).
-- [ ] All scenarios in `direct-calls.test.ts` pass reliably under `npm run e2e` / Bazel E2E runner.
+- [x] `tests/e2e/suites/page-object-enforcement.test.ts` passes (no raw selectors in test files).
+- [x] All scenarios in `direct-calls.test.ts` pass reliably under `npm run e2e` / Bazel E2E runner.
 - [x] VPS Nginx reverse-proxy config (`/etc/nginx/sites-enabled/blog`, `location ^~ /ws/`) verified to match exact `GET /ws/chat` without a trailing slash (live `wss://erdmko.dev/ws/chat` smoke check to run after deploy).
-- [ ] Full `bazel test //...` passes.
+- [x] Full `bazel test //...` passes.

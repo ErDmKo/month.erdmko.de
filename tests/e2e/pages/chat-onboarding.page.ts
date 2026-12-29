@@ -6,14 +6,23 @@ import type {
     WalletBehaviorOptions,
 } from '../helpers/wallet';
 import { BasePage } from './base.page';
+import { CallOverlayPage } from './call-overlay.page';
 import { ChatRoomPage } from './chat-room.page';
 
 const ONBOARDING_ROOT = '.js-chat-onboarding';
 const NICKNAME_INPUT = '.js-chat-onboarding form input[type="text"]';
+const CALL_PANEL_ONLINE = '[data-call-online="1"]';
+const CALL_TARGET_INPUT = '[data-call-target-input="1"]';
+const CALL_INITIATE_BTN = '[data-call-initiate-btn="1"]';
+const CALL_NOTICE = '[data-call-notice="1"]';
+const CALL_ERROR = '[data-call-error="1"]';
 
 export class ChatOnboardingPage extends BasePage {
+    readonly calls: CallOverlayPage;
+
     constructor(page: Page, baseUrl: string) {
         super(page, baseUrl);
+        this.calls = new CallOverlayPage(page);
     }
 
     async openLanding(roomQuery?: string): Promise<number> {
@@ -136,5 +145,116 @@ export class ChatOnboardingPage extends BasePage {
         const roomPage = new ChatRoomPage(this.page, this.baseUrl);
         await roomPage.waitUntilReady();
         return { roomPage, wallet, nickname: resolvedNickname };
+    }
+
+    /**
+     * Install a deterministic EIP-1193 wallet fixture, stay on `/chat` (room-less),
+     * complete SIWE sign-in + on-chain ETH payment, and wait for the room-less
+     * `/ws/chat` connection to open.
+     */
+    async onboardOnLanding(
+        options: WalletBehaviorOptions & { nickname?: string } = {}
+    ): Promise<{
+        wallet: InstalledMockWallet;
+        nickname: string;
+    }> {
+        const wallet = await installMockWallet(this.page, options);
+        const resolvedNickname =
+            options.nickname ??
+            `user_${wallet.address.slice(2, 10).toLowerCase()}`;
+
+        await this.openLanding();
+        await this.connectWallet();
+        await this.waitForConnectedWallet(wallet.address);
+        await this.enterNickname(resolvedNickname);
+        await this.payAndUnlock();
+        await this.waitForCallSocketOnline();
+
+        return { wallet, nickname: resolvedNickname };
+    }
+
+    async waitForCallSocketOnline(timeoutMs = PAGE_TIMEOUT_MS): Promise<void> {
+        await this.page.waitForFunction(
+            (sel) => {
+                const panel = document.querySelector(sel) as HTMLElement | null;
+                return Boolean(panel && !panel.hidden);
+            },
+            { timeout: timeoutMs },
+            CALL_PANEL_ONLINE
+        );
+    }
+
+    async initiateCall(targetWallet: string): Promise<void> {
+        await this.page.bringToFront();
+        await this.page.waitForFunction(
+            (sel) => {
+                const input = document.querySelector(
+                    sel
+                ) as HTMLInputElement | null;
+                return Boolean(input && !input.closest('[hidden]'));
+            },
+            { timeout: PAGE_TIMEOUT_MS },
+            CALL_TARGET_INPUT
+        );
+        await this.page.$eval(CALL_TARGET_INPUT, (el) => {
+            const input = el as HTMLInputElement;
+            input.value = '';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await this.page.type(CALL_TARGET_INPUT, targetWallet);
+        await this.page.waitForFunction(
+            (sel) => {
+                const btn = document.querySelector(
+                    sel
+                ) as HTMLButtonElement | null;
+                return Boolean(
+                    btn && !btn.disabled && !btn.closest('[hidden]')
+                );
+            },
+            { timeout: PAGE_TIMEOUT_MS },
+            CALL_INITIATE_BTN
+        );
+        await this.page.click(CALL_INITIATE_BTN);
+    }
+
+    async waitForCallNotice(
+        expectedSubstring: string,
+        timeoutMs = PAGE_TIMEOUT_MS
+    ): Promise<string> {
+        await this.waitForContainerText(
+            CALL_NOTICE,
+            expectedSubstring,
+            timeoutMs
+        );
+        return this.page.$eval(
+            CALL_NOTICE,
+            (el) => el.textContent?.trim() ?? ''
+        );
+    }
+
+    async callNoticeText(): Promise<string> {
+        return this.page.$eval(
+            CALL_NOTICE,
+            (el) => el.textContent?.trim() ?? ''
+        );
+    }
+
+    async callErrorText(): Promise<string> {
+        return this.page.$eval(
+            CALL_ERROR,
+            (el) => el.textContent?.trim() ?? ''
+        );
+    }
+
+    async waitForCallError(
+        expectedSubstring: string,
+        timeoutMs = PAGE_TIMEOUT_MS
+    ): Promise<string> {
+        await this.waitForContainerText(
+            CALL_ERROR,
+            expectedSubstring,
+            timeoutMs
+        );
+        return this.callErrorText();
     }
 }

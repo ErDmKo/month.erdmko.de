@@ -51,6 +51,7 @@ import {
 import type { CallCopy, CallSession } from './state';
 import {
     acceptCall,
+    CALL_CTX_IS_ONLINE,
     CALL_CTX_SESSION,
     cancelCall,
     declineCall,
@@ -113,9 +114,18 @@ export const callFormTemplate = (
         combineSignals(sessionSig, targetSig)
     );
 
+    const onlineAttr = mapSignal(
+        (online: boolean) => (online ? '1' : '0'),
+        callCtx[CALL_CTX_IS_ONLINE]
+    );
+
     return genTagName(
         'section',
-        [genClass($chat__call_panel), genProp('hidden', panelHidden)],
+        [
+            genClass($chat__call_panel),
+            genProp('hidden', panelHidden),
+            genAttr('data-call-online', onlineAttr),
+        ],
         [
             genTagName(
                 'form',

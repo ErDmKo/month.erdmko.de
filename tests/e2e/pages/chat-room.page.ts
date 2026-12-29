@@ -8,14 +8,21 @@ import {
     $chat__button__remove,
     $chat__messages,
     $chat__textarea,
+    $chat__title,
     $chat__upload_filename,
     $chat__upload_progress,
+    $chat__voice_participants,
+    $chat__voice_status,
 } from '../../../assets/js/gen/styles';
 import { PAGE_TIMEOUT_MS } from '../helpers/constants';
 import { BasePage } from './base.page';
+import { CallOverlayPage } from './call-overlay.page';
 
 const COMPOSER_TEXTAREA = `.${$chat__textarea}`;
 const MESSAGE_LIST = `.${$chat__messages}`;
+const PAGE_TITLE = `.${$chat__title}`;
+const VOICE_STATUS = `.${$chat__voice_status}`;
+const VOICE_PARTICIPANTS = `.${$chat__voice_participants}`;
 const FILE_INPUT = 'input[type="file"]';
 const UPLOAD_PREVIEW_FILENAME = `.${$chat__upload_filename}`;
 const UPLOAD_PROGRESS = `.${$chat__upload_progress}`;
@@ -25,8 +32,11 @@ const ATTACHMENT_NAME = `.${$chat__attachment_name}`;
 const DOWNLOAD_BUTTON = `.${$chat__button}.${$chat__button__download}`;
 
 export class ChatRoomPage extends BasePage {
+    readonly calls: CallOverlayPage;
+
     constructor(page: Page, baseUrl: string) {
         super(page, baseUrl);
+        this.calls = new CallOverlayPage(page);
     }
 
     async openRoom(roomId: string): Promise<number> {
@@ -253,5 +263,140 @@ export class ChatRoomPage extends BasePage {
 
     async leaveVoice(): Promise<void> {
         await this.clickButton('Leave');
+    }
+
+    async waitForVoiceInCall(timeoutMs = PAGE_TIMEOUT_MS): Promise<void> {
+        await this.page.waitForFunction(
+            () =>
+                Array.from(document.querySelectorAll('button')).some(
+                    (el) =>
+                        (el.textContent === 'Mute' ||
+                            el.textContent === 'Unmute') &&
+                        !el.hidden
+                ),
+            { timeout: timeoutMs }
+        );
+    }
+
+    async waitForVoiceStatus(
+        expectedSubstring: string,
+        timeoutMs = PAGE_TIMEOUT_MS
+    ): Promise<void> {
+        await this.waitForContainerText(
+            VOICE_STATUS,
+            expectedSubstring,
+            timeoutMs
+        );
+    }
+
+    async waitForVoiceParticipant(
+        nickname: string,
+        timeoutMs = PAGE_TIMEOUT_MS
+    ): Promise<void> {
+        await this.waitForContainerText(
+            VOICE_PARTICIPANTS,
+            nickname,
+            timeoutMs
+        );
+    }
+
+    async isEnableAudioButtonVisible(): Promise<boolean> {
+        return this.page.$$eval('button', (buttons) =>
+            buttons.some((b) => b.textContent === 'Enable Audio' && !b.hidden)
+        );
+    }
+
+    async installAutoplayBlockOnce(): Promise<void> {
+        await this.page.evaluateOnNewDocument(() => {
+            const origPlay = HTMLMediaElement.prototype.play;
+            let blockedOnce = false;
+            HTMLMediaElement.prototype.play = function (
+                this: HTMLMediaElement
+            ): Promise<void> {
+                if (!blockedOnce && this.tagName === 'AUDIO') {
+                    blockedOnce = true;
+                    return Promise.reject(
+                        new DOMException(
+                            'Autoplay blocked by browser policy',
+                            'NotAllowedError'
+                        )
+                    );
+                }
+                return origPlay.call(this);
+            };
+        });
+    }
+
+    async waitForEnableAudioButton(timeoutMs = PAGE_TIMEOUT_MS): Promise<void> {
+        await this.page.waitForFunction(
+            () =>
+                Array.from(document.querySelectorAll('button')).some(
+                    (b) => b.textContent === 'Enable Audio' && !b.hidden
+                ),
+            { polling: 50, timeout: timeoutMs }
+        );
+    }
+
+    async waitForEnableAudioButtonHidden(
+        timeoutMs = PAGE_TIMEOUT_MS
+    ): Promise<void> {
+        await this.page.waitForFunction(
+            () =>
+                !Array.from(document.querySelectorAll('button')).some(
+                    (b) => b.textContent === 'Enable Audio' && !b.hidden
+                ),
+            { polling: 50, timeout: timeoutMs }
+        );
+    }
+
+    async clickEnableAudio(): Promise<void> {
+        await this.page.bringToFront();
+        await this.clickButton('Enable Audio');
+    }
+
+    async openPrivateRoomRaw(roomSlug: string): Promise<{
+        status: number;
+        heading: string;
+        bodyText: string;
+    }> {
+        const status = await this.gotoPath(
+            `/chat/private/${encodeURIComponent(roomSlug)}`
+        );
+        const { heading, bodyText } = await this.page.evaluate(() => ({
+            heading: document.querySelector('h1')?.textContent?.trim() ?? '',
+            bodyText: document.body?.textContent?.trim() ?? '',
+        }));
+        return { status, heading, bodyText };
+    }
+
+    async waitForPrivateRoomUrl(timeoutMs = PAGE_TIMEOUT_MS): Promise<string> {
+        await this.page.waitForFunction(
+            () =>
+                location.pathname.startsWith('/chat/private/') &&
+                location.pathname.length > '/chat/private/'.length &&
+                location.search === '',
+            { timeout: timeoutMs }
+        );
+        return this.page.evaluate(() =>
+            decodeURIComponent(location.pathname.slice('/chat/private/'.length))
+        );
+    }
+
+    async pageHeading(): Promise<string> {
+        await this.page.waitForSelector(PAGE_TITLE, {
+            timeout: PAGE_TIMEOUT_MS,
+        });
+        return this.page.$eval(
+            PAGE_TITLE,
+            (el) => el.textContent?.trim() ?? ''
+        );
+    }
+
+    async clickMessageCallButton(targetWallet: string): Promise<void> {
+        const selector = `${MESSAGE_LIST} [data-call-wallet="${targetWallet.toLowerCase()}"]`;
+        await this.page.waitForSelector(selector, {
+            timeout: PAGE_TIMEOUT_MS,
+        });
+        await this.page.click(selector);
     }
 }

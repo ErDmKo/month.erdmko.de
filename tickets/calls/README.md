@@ -15,7 +15,7 @@ The foundation shifts both **live WebSocket connections** and **persisted room/m
 | [CALL-50](CALL-50-server-call-state-machine.md) | P1 | Server call state machine (`CallRegistry`): ring, accept, decline, cancel, timeout, glare & multi-tab sync | Completed |
 | [CALL-60](CALL-60-browser-call-client-and-ui.md) | P1 | Persistent `/ws/chat` on `/chat` + outgoing & incoming call UI overlay | Completed |
 | [CALL-70](CALL-70-seamless-room-entry-and-auto-voice.md) | P1 | Seamless 1-on-1 room entry, auto-join voice & browser autoplay fallback | Completed |
-| [CALL-80](CALL-80-e2e-direct-call-verification.md) | P2 | Two-browser E2E tests for 1-on-1 calls, room-less WS & direct-room ACL | Planned |
+| [CALL-80](CALL-80-e2e-direct-call-verification.md) | P2 | Two-browser E2E tests for 1-on-1 calls, room-less WS & direct-room ACL | Completed |
 | [CALL-90](CALL-90-multi-room-multiplexed-voice.md) | P2 | Multi-room multiplexed GStreamer voice engine (1 stream per user) & per-room mute | Planned |
 
 ## Execution Order

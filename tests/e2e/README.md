@@ -17,14 +17,17 @@ tests/e2e/
 │   └── wallet.ts           # EIP-1193 window.ethereum provider fixture
 ├── pages/                  # Page Object Model (REQUIRED for all DOM/navigation interactions)
 │   ├── base.page.ts        # BasePage + createIsolatedPageSession (incognito BrowserContext)
-│   ├── chat-onboarding.page.ts # /chat and /chat?room={slug} onboarding Page Object
-│   ├── chat-room.page.ts   # /chat/{room} messaging, file attachments & WebRTC voice Page Object
+│   ├── call-overlay.page.ts # Shared outgoing/incoming call overlay Page Object
+│   ├── chat-onboarding.page.ts # /chat and /chat?room={slug} onboarding & direct-call Page Object
+│   ├── chat-room.page.ts   # /chat/{room} & /chat/private/{room} messaging, attachments & voice Page Object
 │   ├── games.page.ts       # MonthGamePage, TennisGamePage, TetrisGamePage, HomePage
 │   └── index.ts            # Barrel exports for Page Objects
 └── suites/
     ├── attachments-ui.test.ts          # Chunked file preview, cancel, upload, progress & download
     ├── bundles.test.ts                 # Closure ADVANCED bundle verification across all apps
+    ├── direct-calls.test.ts            # Multi-browser 1-on-1 direct calls, auto-voice, 403 ACL & multi-tab sync
     ├── page-object-enforcement.test.ts # Automated architectural check enforcing Page Objects
+    ├── telemetry.test.ts               # Client error telemetry batching & server log verification
     └── wallet-onboarding.test.ts       # SIWE, ETH payment, pending/conflict/reverted recovery, WS auth & DB restart persistence
 ```
 
