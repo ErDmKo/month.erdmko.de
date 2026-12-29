@@ -320,6 +320,7 @@ async fn chat_landing_and_room_copy_metadata_and_json_ld_match_paid_wallet_acces
     assert!(html.contains(
         "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/static/img/chat/favicon.svg\"/>"
     ));
+    assert!(html.contains("src=\"/static/img/chat/favicon.svg\""));
     assert!(html.contains("<link rel=\"manifest\" href=\"/static/chat.webmanifest\"/>"));
     assert!(!html.contains("To home page"));
     assert!(!html.contains("avatar@2x.jpg"));
