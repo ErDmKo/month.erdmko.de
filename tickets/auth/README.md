@@ -19,6 +19,7 @@ The follow-up tickets track the fixes; see the [deployment backlog](../deploymen
 | ↳ [AUTH-72](AUTH-72-pending-payment-recovery-frontend.md) | P0 | Pending payment persistence, protobuf claim polling & resume UI (frontend) |
 | [AUTH-80](AUTH-80-payment-network-consistency.md) | P1 | Enforce the supported payment network |
 | [AUTH-90](AUTH-90-atomic-payment-activation.md) | P1 | Commit payment and access activation atomically |
+| [AUTH-100](AUTH-100-one-time-five-year-access-payment.md) | P1 | Switch default paid access from 30 days to a one-time 5-year access pass (Planned) |
 
 ## Execution Order
 
@@ -53,6 +54,7 @@ The follow-up tickets track the fixes; see the [deployment backlog](../deploymen
 - `AUTH-72-pending-payment-recovery-frontend.md`
 - `AUTH-80-payment-network-consistency.md`
 - `AUTH-90-atomic-payment-activation.md`
+- `AUTH-100-one-time-five-year-access-payment.md`
 
 ## Epics
 
