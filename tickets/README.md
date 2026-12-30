@@ -15,31 +15,34 @@ All open work across the repository is grouped into four sequential queues order
 | 5 | [CALL-81](calls/CALL-81-ws-auto-reconnect.md) | P1 | Bounded exponential-backoff WebSocket auto-reconnect on `/chat` and rooms | Planned |
 | 6 | [CALL-82](calls/CALL-82-wallet-address-and-qr-calling.md) | P1 | Own `0x...` address copy UX, `ethereum:` QR display & QR-code call scanning | Planned |
 | 7 | [CALL-83](calls/CALL-83-server-ringtone-audio.md) | P1 | Server-provided ringtone & ringback audio with autoplay handling | Planned |
+| 8 | [TELEM-50](telemetry/TELEM-50-otlp-compressed-spool-and-pull-pipeline.md) | P1 | **Blocker for `TELEM-60`/`70`:** Compressed OTLP disk spool on VPS + local SSH pull & ClickStack replay | Planned |
+| 9 | [TELEM-60](telemetry/TELEM-60-backend-opentelemetry-instrumentation.md) | P1 | Backend OpenTelemetry (Rust / Actix-Web spans, metrics, logs, `OtelTelemetrySink`) *(blocked by `TELEM-50`)* | Planned |
+| 10 | [TELEM-70](telemetry/TELEM-70-frontend-opentelemetry-bridge.md) | P2 | Frontend OpenTelemetry bridge (W3C `traceparent`, page views, Web Vitals & funnel spans) *(blocked by `TELEM-50`, `TELEM-60`)* | Planned |
 
 ### Queue 2 — Frontend Architecture Refactors (P2)
 
 | Order | Ticket | Priority | Work | Status |
 | --- | --- | --- | --- | --- |
-| 8 | [ARCH-10](arch/ARCH-10-resettable-store-and-split-chat-ui-state.md) | P2 | `SIGNAL_RESET` / resettable store helper & split `ChatUiState` into domain tuples | Planned |
-| 9 | [ARCH-20](arch/ARCH-20-transport-level-request-id-correlation.md) | P2 | Lift `request_id` generation & response/error correlation to `assets/js/chat/protocol/` | Planned |
+| 11 | [ARCH-10](arch/ARCH-10-resettable-store-and-split-chat-ui-state.md) | P2 | `SIGNAL_RESET` / resettable store helper & split `ChatUiState` into domain tuples | Planned |
+| 12 | [ARCH-20](arch/ARCH-20-transport-level-request-id-correlation.md) | P2 | Lift `request_id` generation & response/error correlation to `assets/js/chat/protocol/` | Planned |
 
 ### Queue 3 — Localization & Performance (P2)
 
 | Order | Ticket | Priority | Work | Status |
 | --- | --- | --- | --- | --- |
-| 10 | [I18N-05](i18n/I18N-05-generated-i18n-contract.md) | P2 | Bazel-generated Server↔Client i18n contract (`gen/i18n.ts` + Rust/Tera keys) | Planned |
-| 11 | [I18N-10](i18n/I18N-10-chat-localization.md) | P2 | Support English & Russian localization for `/chat` landing, onboarding, and rooms | Planned |
-| 12 | [PERF-10](performance/PERF-10-static-asset-compression.md) | P2 | Build and serve precompressed Brotli/gzip static assets | Planned |
+| 13 | [I18N-05](i18n/I18N-05-generated-i18n-contract.md) | P2 | Bazel-generated Server↔Client i18n contract (`gen/i18n.ts` + Rust/Tera keys) | Planned |
+| 14 | [I18N-10](i18n/I18N-10-chat-localization.md) | P2 | Support English & Russian localization for `/chat` landing, onboarding, and rooms | Planned |
+| 15 | [PERF-10](performance/PERF-10-static-asset-compression.md) | P2 | Build and serve precompressed Brotli/gzip static assets | Planned |
 
 ### Queue 4 — Post-MVP Product Epics (P2 / P3)
 
 | Order | Ticket | Priority | Work | Status |
 | --- | --- | --- | --- | --- |
-| 13 | [CALL-84](calls/CALL-84-wallet-invite-flow.md) | P2 | Actionable wallet invite link / share flow on `NOT_REGISTERED` call end | Planned |
-| 14 | [CALL-90](calls/CALL-90-multi-room-multiplexed-voice.md) | P2 | Multi-room multiplexed GStreamer voice engine (1 stream per user) & per-room mute | Planned |
-| 15 | [CONTACTS-10](contacts/CONTACTS-10-address-book-trusted-peers-and-blocklist.md) | P3 | Wallet address book, personal aliases, trusted peers, blocklist & DND policies | Planned |
-| 16 | [ROOMS-10](rooms/ROOMS-10-managed-private-rooms-and-moderation.md) | P3 | User-created managed private group rooms, dynamic roles & moderation | Planned |
-| 17 | [E2EE-00..50](e2ee/README.md) | P3 | End-to-end encryption for messages and attachments | Planned |
+| 16 | [CALL-84](calls/CALL-84-wallet-invite-flow.md) | P2 | Actionable wallet invite link / share flow on `NOT_REGISTERED` call end | Planned |
+| 17 | [CALL-90](calls/CALL-90-multi-room-multiplexed-voice.md) | P2 | Multi-room multiplexed GStreamer voice engine (1 stream per user) & per-room mute | Planned |
+| 18 | [CONTACTS-10](contacts/CONTACTS-10-address-book-trusted-peers-and-blocklist.md) | P3 | Wallet address book, personal aliases, trusted peers, blocklist & DND policies | Planned |
+| 19 | [ROOMS-10](rooms/ROOMS-10-managed-private-rooms-and-moderation.md) | P3 | User-created managed private group rooms, dynamic roles & moderation | Planned |
+| 20 | [E2EE-00..50](e2ee/README.md) | P3 | End-to-end encryption for messages and attachments | Planned |
 
 ---
 
@@ -86,4 +89,4 @@ All open work across the repository is grouped into four sequential queues order
 - [Wallet authentication and paid access](auth/README.md)
 - [Attachments](assets/README.md)
 - [Voice](video/README.md)
-- [Client error telemetry](telemetry/README.md)
+- [Telemetry & OpenTelemetry](telemetry/README.md)
